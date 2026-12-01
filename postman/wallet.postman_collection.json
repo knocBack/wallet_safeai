@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Wallet API Integration Tests",
-    "description": "Run the whole collection in order against a test wallet server. Each run creates two accounts and namespaces payment keys with a fresh UUID. Payment amounts and balances are in paise. Override base_url to use another test instance.",
+    "description": "Run the whole collection in order against a test wallet server. Each run creates two accounts and namespaces payment keys with a fresh UUID. Payment amounts and balances are in paise. Override base_url to use another test instance. The collection also checks the browser pages, the OpenAPI contract, and conservation after a 20-transfer burst.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -42,6 +42,16 @@
       "key": "refusal_response",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "missing_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "missing_transfer_response",
+      "value": "",
+      "type": "string"
     }
   ],
   "event": [
@@ -50,15 +60,116 @@
       "script": {
         "type": "text/javascript",
         "exec": [
-          "pm.test(\"Response is JSON\", function () {",
+          "const html = pm.request.headers.get(\"Accept\") === \"text/html\";",
+          "pm.test(html ? \"Response is HTML\" : \"Response is JSON\", function () {",
           "    const contentType = pm.response.headers.get(\"Content-Type\");",
-          "    pm.expect(contentType).to.match(/^application\\/json(?:;|$)/i);",
+          "    pm.expect(contentType).to.match(html ? /^text\\/html(?:;|$)/i : /^application\\/json(?:;|$)/i);",
           "});"
         ]
       }
     }
   ],
   "item": [
+    {
+      "name": "Browser pages and API docs",
+      "description": "Smoke test the wallet page, the Swagger database warning, and the published API contract.",
+      "item": [
+        {
+          "name": "Open the wallet sandbox",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Wallet page exposes the guide, retry, and burst controls\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const page = pm.response.text();",
+                  "    pm.expect(page).to.include(\"Wallet balances and payments\");",
+                  "    pm.expect(page).to.include(\"Quick guide\");",
+                  "    pm.expect(page).to.include(\"Retry same request\");",
+                  "    pm.expect(page).to.include(\"Concurrent burst\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "text/html"
+              }
+            ],
+            "url": "{{base_url}}/"
+          }
+        },
+        {
+          "name": "Open Swagger UI",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Swagger page warns that Try it out uses the active database\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const page = pm.response.text();",
+                  "    pm.expect(page).to.include(\"Use a test database.\");",
+                  "    pm.expect(page).to.include(\"Try it out sends live requests to this server\");",
+                  "    pm.expect(page).to.include(\"DATABASE_URL\");",
+                  "    pm.expect(page).to.include(\"/openapi.json\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "text/html"
+              }
+            ],
+            "url": "{{base_url}}/docs"
+          }
+        },
+        {
+          "name": "Read the OpenAPI spec",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"OpenAPI documents the four operations and requires a payment key\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const spec = pm.response.json();",
+                  "    pm.expect(spec.openapi).to.match(/^3\\./);",
+                  "    pm.expect(spec.paths[\"/accounts\"]).to.have.property(\"post\");",
+                  "    pm.expect(spec.paths[\"/accounts/{id}\"]).to.have.property(\"get\");",
+                  "    const key = spec.components.parameters.IdempotencyKey;",
+                  "    pm.expect([key.name, key.in, key.required]).to.deep.equal([\"Idempotency-Key\", \"header\", true]);",
+                  "    [\"/accounts/{id}/deposits\", \"/transfers\"].forEach(function (path) {",
+                  "        const pay = spec.paths[path].post;",
+                  "        pm.expect(pay.parameters).to.deep.include({\"$ref\": \"#/components/parameters/IdempotencyKey\"});",
+                  "        pm.expect(pay.responses[\"200\"].headers).to.have.property(\"Idempotent-Replayed\");",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/openapi.json"
+          }
+        }
+      ]
+    },
     {
       "name": "Set up wallets",
       "description": "Create two distinct accounts for this run.",
@@ -73,7 +184,8 @@
                 "exec": [
                   "// Reset values from any previous run before creating accounts.",
                   "pm.collectionVariables.set(\"run_id\", pm.variables.replaceIn(\"{{$guid}}\"));",
-                  "[\"source_id\", \"destination_id\", \"deposit_response\", \"transfer_response\", \"refusal_response\"]",
+                  "pm.collectionVariables.set(\"missing_id\", pm.variables.replaceIn(\"{{$guid}}\"));",
+                  "[\"source_id\", \"destination_id\", \"deposit_response\", \"transfer_response\", \"refusal_response\", \"missing_transfer_response\"]",
                   "    .forEach(function (key) { pm.collectionVariables.set(key, \"\"); });"
                 ]
               }
@@ -734,24 +846,111 @@
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{base_url}}/accounts/{{$guid}}"
+            "url": "{{base_url}}/accounts/{{missing_id}}"
           }
-        }
-      ]
-    },
-    {
-      "name": "Verify final balances",
-      "description": "The balances total 51 paise, exactly the sum of successful deposits.",
-      "item": [
+        },
         {
-          "name": "Read final source balance",
+          "name": "Refuse a transfer to a missing wallet",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"200 reports the final balance of 6 paise\", function () {",
+                  "pm.test(\"404 records an account_not_found refusal\", function () {",
+                  "    pm.response.to.have.status(404);",
+                  "    pm.expect(pm.response.headers.has(\"Idempotent-Replayed\")).to.equal(false);",
+                  "    const error = pm.response.json();",
+                  "    pm.expect(error).to.have.all.keys(\"error\");",
+                  "    pm.expect(error.error).to.have.all.keys(\"code\", \"message\");",
+                  "    pm.expect(error.error.code).to.equal(\"account_not_found\");",
+                  "    pm.expect(error.error.message).to.be.a(\"string\").and.not.empty;",
+                  "    pm.collectionVariables.set(\"missing_transfer_response\", pm.response.text());",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}:missing-destination"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from\": \"{{source_id}}\",\n  \"to\": \"{{missing_id}}\",\n  \"amount\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Replay the missing-wallet refusal",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404 replays the same account_not_found response\", function () {",
+                  "    pm.response.to.have.status(404);",
+                  "    pm.expect(pm.response.headers.get(\"Idempotent-Replayed\")).to.equal(\"true\");",
+                  "    pm.expect(pm.response.text()).to.equal(pm.collectionVariables.get(\"missing_transfer_response\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}:missing-destination"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from\": \"{{source_id}}\",\n  \"to\": \"{{missing_id}}\",\n  \"amount\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Verify balances before the burst",
+      "description": "The balances total 51 paise, exactly the sum of successful deposits.",
+      "item": [
+        {
+          "name": "Read source balance",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 reports the balance of 6 paise\", function () {",
                   "    pm.response.to.have.status(200);",
                   "    pm.expect(pm.response.json()).to.deep.equal({",
                   "        id: pm.collectionVariables.get(\"source_id\"),",
@@ -769,14 +968,14 @@
           }
         },
         {
-          "name": "Read final destination balance",
+          "name": "Read destination balance",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"200 reports the final balance of 45 paise\", function () {",
+                  "pm.test(\"200 reports the balance of 45 paise\", function () {",
                   "    pm.response.to.have.status(200);",
                   "    pm.expect(pm.response.json()).to.deep.equal({",
                   "        id: pm.collectionVariables.get(\"destination_id\"),",
@@ -791,6 +990,106 @@
             "method": "GET",
             "header": [],
             "url": "{{base_url}}/accounts/{{destination_id}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Concurrent burst",
+      "description": "Send twenty 1-paisa transfers from destination to source, then verify both balances and the total.",
+      "item": [
+        {
+          "name": "Send 20 parallel transfers with distinct keys",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const from = pm.collectionVariables.get(\"destination_id\");",
+                  "const to = pm.collectionVariables.get(\"source_id\");",
+                  "const run = pm.collectionVariables.get(\"run_id\");",
+                  "const url = pm.variables.replaceIn(\"{{base_url}}/transfers\");",
+                  "const startingBalance = pm.response.json().balance;",
+                  "",
+                  "pm.test(\"The sending wallet starts with 45 paise\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(startingBalance).to.equal(45);",
+                  "});",
+                  "",
+                  "if (pm.response.code === 200 && startingBalance === 45) {",
+                  "    const requests = Array.from({length: 20}, function (_, index) {",
+                  "        return new Promise(function (resolve, reject) {",
+                  "            pm.sendRequest({",
+                  "                url,",
+                  "                method: \"POST\",",
+                  "                header: {\"Content-Type\": \"application/json\", \"Idempotency-Key\": run + \":burst:\" + index},",
+                  "                body: {mode: \"raw\", raw: JSON.stringify({from, to, amount: 1})}",
+                  "            }, function (error, response) {",
+                  "                if (error) reject(error);",
+                  "                else resolve(response);",
+                  "            });",
+                  "        });",
+                  "    });",
+                  "",
+                  "    Promise.all(requests).then(function (responses) {",
+                  "        pm.test(\"All 20 transfers applied with distinct transaction IDs\", function () {",
+                  "            const ids = new Set();",
+                  "            responses.forEach(function (response, index) {",
+                  "                pm.expect(response.code, \"transfer \" + (index + 1)).to.equal(200);",
+                  "                pm.expect(response.headers.has(\"Idempotent-Replayed\")).to.equal(false);",
+                  "                const payment = response.json();",
+                  "                pm.expect(payment.transaction_id).to.be.a(\"string\").and.not.empty;",
+                  "                ids.add(payment.transaction_id);",
+                  "            });",
+                  "            pm.expect(ids.size).to.equal(20);",
+                  "        });",
+                  "    }, function (error) {",
+                  "        pm.test(\"All 20 burst requests receive a response\", function () { throw error; });",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/accounts/{{destination_id}}",
+            "description": "The request checks the sending balance, then its test script dispatches all 20 writes in parallel."
+          }
+        },
+        {
+          "name": "Read the receiving balance and verify conservation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const received = pm.response.json();",
+                  "pm.test(\"The receiving wallet gained 20 paise\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(received).to.deep.equal({id: pm.collectionVariables.get(\"source_id\"), balance: 26});",
+                  "});",
+                  "",
+                  "pm.sendRequest(pm.variables.replaceIn(\"{{base_url}}/accounts/{{destination_id}}\"), function (error, response) {",
+                  "    pm.test(\"The sending wallet lost 20 paise and the total stayed at 51\", function () {",
+                  "        pm.expect(error).to.not.exist;",
+                  "        pm.expect(response.code).to.equal(200);",
+                  "        const sent = response.json();",
+                  "        pm.expect(sent).to.deep.equal({id: pm.collectionVariables.get(\"destination_id\"), balance: 25});",
+                  "        pm.expect(received.balance + sent.balance).to.equal(51);",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/accounts/{{source_id}}"
           }
         }
       ]

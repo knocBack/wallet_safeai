@@ -1,0 +1,668 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Wallet Sandbox</title>
+<style>
+:root {
+  color-scheme: light;
+  --canvas: #eef3f5;
+  --paper: #fff;
+  --ink: #13282b;
+  --muted: #455e63;
+  --line: #d3e0e3;
+  --dark: #123436;
+  --accent: #096752;
+  --accent-strong: #064f40;
+  --positive: #17614b;
+  --error: #953025;
+  --wash: #e3f2eb;
+  --radius: 1rem;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--canvas);
+}
+* { box-sizing: border-box; }
+body { margin: 0; line-height: 1.5; }
+h1, h2, h3, p, dl, dd { margin: 0; }
+button, input, select { font: inherit; }
+button, input, select, code { min-width: 0; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .48; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
+  outline: 2px solid #15816e; outline-offset: 3px;
+}
+[hidden] { display: none !important; }
+.shell { width: min(100% - 2.5rem, 76rem); margin-inline: auto; }
+.topbar { background: var(--paper); border-bottom: 1px solid var(--line); }
+.toprow { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem; min-height: 4.15rem; padding-block: .6rem; }
+.brand { display: flex; align-items: center; gap: .65rem; font-weight: 760; }
+.toplinks { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; }
+.toplinks a, .guide a { color: var(--accent-strong); font-size: .875rem; text-underline-offset: .18em; }
+.mark { width: 1.85rem; height: 1.85rem; display: grid; place-content: center; gap: 3px; background: var(--accent); border-radius: .42rem; }
+.mark::before, .mark::after { content: ""; width: .92rem; height: .23rem; background: white; border-radius: 1rem; }
+.mark::after { width: .58rem; }
+.health { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .88rem; }
+.health::before { content: ""; width: .48rem; height: .48rem; border-radius: 50%; background: #93a4a7; }
+.health[data-state="ok"]::before { background: #16816a; }
+.health[data-state="error"]::before { background: var(--error); }
+main { padding-block: 2.25rem 3.5rem; }
+.overview {
+  background: var(--dark); color: #f2fcf7; border-radius: var(--radius);
+  display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 1.75rem; align-items: center; padding: clamp(1.25rem, 4vw, 2.65rem);
+}
+h1 { font-size: clamp(2rem, 4vw, 3.3rem); letter-spacing: -.06em; line-height: 1.05; }
+.overview p { margin-top: .75rem; color: #cae6de; max-width: 43ch; }
+.overview dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1rem; padding: 1.05rem 1.2rem; background: #204547; border: 1px solid #406265; border-radius: .7rem; }
+.overview dt { color: #d0ebe3; font-size: .875rem; }
+.overview dd { font-size: clamp(1.5rem, 3vw, 2rem); font-weight: 720; line-height: 1.18; margin-top: .25rem; }
+.units, .supporting { font-size: .875rem; color: var(--muted); }
+.overview .units { color: #d0ebe3; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr); gap: 1.2rem; margin-top: 1.6rem; align-items: start; }
+.section-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem; margin-bottom: .8rem; }
+.section-head h2 { font-size: 1.45rem; letter-spacing: -.035em; }
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; }
+.panel, .card, .empty { border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+.panel, .card { padding: 1.15rem; }
+.guide { margin-top: .85rem; padding: .65rem .92rem; }
+.guide summary { cursor: pointer; font-weight: 680; }
+.guide ol { margin-block: .65rem; padding-inline-start: 1.4rem; }
+.guide li + li { margin-top: .3rem; }
+.card h3, .panel h2 { font-size: 1.1rem; letter-spacing: -.02em; }
+.card-title { display: flex; align-items: center; justify-content: space-between; gap: .55rem; flex-wrap: wrap; }
+.id { display: block; margin-block: .28rem .8rem; font-size: .76rem; overflow-wrap: anywhere; color: var(--muted); }
+.balance { font-size: clamp(1.2rem, 3vw, 1.85rem); line-height: 1.2; font-weight: 720; }
+.money { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.card-error, .feedback[data-tone="error"] { color: var(--error); }
+.card-error { font-size: .875rem; margin-block: .4rem; }
+.card-actions { display: flex; flex-wrap: wrap; gap: .55rem; margin-top: .95rem; }
+.button {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 2.45rem;
+  padding: .43rem .75rem; border: 1px solid var(--line); border-radius: .48rem;
+  color: var(--ink); background: var(--paper); font-size: .875rem; font-weight: 670;
+}
+.button:not(:disabled):hover { border-color: #6e9094; background: #f4f8f8; }
+.primary { color: white; background: var(--accent); border-color: var(--accent); }
+.primary:not(:disabled):hover { color: white; background: var(--accent-strong); }
+.remove { background: transparent; border: 0; color: var(--muted); font-size: .875rem; padding: .2rem 0; text-decoration: underline; text-underline-offset: .18em; }
+.empty { padding: 2.1rem 1.2rem; text-align: center; border-style: dashed; }
+.empty h3 { font-size: 1.12rem; }
+.empty p { margin-top: .35rem; }
+.sidebar { display: grid; gap: .9rem; }
+.panel > .supporting { margin-top: .35rem; }
+form { display: grid; gap: .72rem; }
+.burst-form { margin-top: .85rem; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
+label { display: grid; gap: .3rem; font-size: .875rem; font-weight: 650; }
+input, select { width: 100%; min-height: 2.45rem; color: var(--ink); border: 1px solid #a8bdc0; border-radius: .44rem; background: var(--paper); padding: .4rem .54rem; }
+.result { margin-top: .75rem; border: 1px solid var(--line); border-radius: .6rem; padding: .7rem; background: #f4f9f8; }
+.result > strong { display: block; font-size: .925rem; overflow-wrap: anywhere; }
+.result p + p { margin-top: .35rem; }
+.result dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin-block: .45rem; }
+.result dt { font-size: .875rem; color: var(--muted); }
+.result dd { font-weight: 720; }
+.result .feedback[data-tone="ok"] { color: var(--positive); }
+.result code { font-size: .78rem; overflow-wrap: anywhere; }
+.result details { margin-top: .4rem; }
+.result summary { cursor: pointer; font-size: .875rem; color: var(--muted); }
+.feedback { font-size: .9rem; overflow-wrap: anywhere; }
+#notice, #storage-notice { margin-top: .9rem; padding: .65rem .85rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--paper); }
+#retry { margin-top: .75rem; }
+dialog { width: min(25rem, calc(100% - 1.5rem)); max-height: calc(100% - 1.5rem); color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.35rem; box-shadow: 0 1rem 3rem #142f3740; }
+dialog::backdrop { background: #142f3780; }
+dialog h2 { font-size: 1.27rem; }
+dialog form { margin-top: .9rem; }
+.dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .55rem; margin-top: .35rem; }
+@media (max-width: 900px) { .cards { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 700px) {
+  .shell { width: calc(100% - 1.5rem); }
+  main { padding-top: 1.2rem; }
+  .overview, .workspace { grid-template-columns: minmax(0, 1fr); }
+  .overview { gap: 1.05rem; }
+  .workspace { margin-top: 1.2rem; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="shell toprow">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>Wallet Sandbox</div>
+    <div class="toplinks">
+      <p id="health" class="health" role="status">Add a wallet to start polling</p>
+      <nav class="toplinks" aria-label="Help"><a id="guide-link" href="#guide">UI guide</a><a href="/docs">API docs</a></nav>
+    </div>
+  </div>
+</header>
+
+<main class="shell">
+  <section class="overview" aria-labelledby="title">
+    <div>
+      <h1 id="title">Wallet balances and payments</h1>
+      <p>Create wallets, send payments, and check what happens when the same request is sent twice.</p>
+    </div>
+    <dl>
+      <div><dt>Tracked balance</dt><dd id="total" class="money">0</dd><span class="units">paise</span></div>
+      <div><dt>Wallets</dt><dd id="count">0 / 8</dd></div>
+    </dl>
+  </section>
+  <details id="guide" class="panel guide">
+    <summary>Quick guide</summary>
+    <ol>
+      <li>Create two wallets and deposit whole paise into the first.</li>
+      <li>Choose <strong>Transfer</strong> on that wallet and select the second wallet as the destination.</li>
+      <li>Use <strong>Retry same request</strong> in Last payment. A replay keeps the original result and shows <code>Idempotent-Replayed: true</code>.</li>
+      <li>Try <strong>Concurrent burst</strong> to send 20 transfers and compare the combined balance.</li>
+    </ol>
+    <p class="supporting">Match the ID prefix in Last payment to the one on its wallet card. Wallet IDs are shared across tabs on this address. Removing a wallet from view keeps its account and balance on the server.</p>
+  </details>
+  <p id="storage-notice" class="feedback" role="status" hidden></p>
+  <p id="notice" class="feedback" role="status" hidden></p>
+
+  <div class="workspace">
+    <section aria-labelledby="wallets-title">
+      <div class="section-head">
+        <h2 id="wallets-title">Wallets</h2>
+        <button id="create" class="button primary" type="button">Create wallet</button>
+      </div>
+      <div id="empty" class="empty">
+        <h3>No wallets yet</h3>
+        <p class="supporting">Create a wallet and make a deposit to get started.</p>
+      </div>
+      <div id="wallets" class="cards"></div>
+    </section>
+
+    <aside class="sidebar" aria-label="Payment checks">
+      <section class="panel" aria-labelledby="burst-title">
+        <h2 id="burst-title">Concurrent burst</h2>
+        <p class="supporting">Send 20 transfers in parallel, each with its own key. Compare the sum of the two balances.</p>
+        <form id="burst" class="burst-form">
+          <div class="fields">
+            <label>From<select id="burst-from" required></select></label>
+            <label>To<select id="burst-to" required></select></label>
+          </div>
+          <label>Amount per transfer (paise)
+            <input id="burst-amount" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="1" required>
+          </label>
+          <button id="run-burst" class="button primary" type="submit" disabled>Run 20 transfers</button>
+        </form>
+        <div id="burst-result" class="result" hidden>
+          <dl>
+            <div><dt>Before (paise)</dt><dd id="burst-before" class="money"></dd></div>
+            <div><dt>After (paise)</dt><dd id="burst-after" class="money"></dd></div>
+          </dl>
+          <p id="burst-summary" class="feedback" role="status"></p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="last-title">
+        <h2 id="last-title">Last payment</h2>
+        <p id="payment-empty" class="supporting">A deposit or a single transfer can be retried from here.</p>
+        <div id="payment-result" class="result" hidden>
+          <strong id="payment-title"></strong>
+          <p id="payment-status" class="feedback" role="status"></p>
+          <p id="payment-detail" class="supporting" hidden></p>
+          <details><summary>Idempotency key</summary><code id="payment-key"></code></details>
+        </div>
+        <button id="retry" class="button" type="button" hidden disabled>Retry same request</button>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<template id="wallet-card">
+  <article class="card">
+    <div class="card-title">
+      <h3 data-name></h3>
+      <button class="remove" type="button" data-action="remove">Remove from view</button>
+    </div>
+    <code class="id" data-id></code>
+    <div><span data-balance class="balance money">—</span> <span class="units">paise</span></div>
+    <p class="card-error" data-error hidden></p>
+    <div class="card-actions">
+      <button class="button" type="button" data-action="deposit">Deposit</button>
+      <button class="button" type="button" data-action="transfer">Transfer</button>
+    </div>
+  </article>
+</template>
+
+<dialog id="payment-dialog" aria-labelledby="dialog-title">
+  <h2 id="dialog-title"></h2>
+  <p id="dialog-source" class="supporting"></p>
+  <form id="payment-form">
+    <label id="dialog-destination-label" hidden>To<select id="dialog-destination"></select></label>
+    <label>Amount (paise)
+      <input id="dialog-amount" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" required>
+    </label>
+    <p id="dialog-error" class="feedback" data-tone="error" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button id="dialog-cancel" class="button" type="button">Cancel</button>
+      <button id="dialog-submit" class="button primary" type="submit">Submit</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+"use strict";
+
+const STORAGE_KEY = "wallet.sandbox.accounts.v1";
+const MAX_WALLETS = 8;
+const BURST_SIZE = 20;
+const MAX_AMOUNT = 9223372036854775807n;
+const POLL_MS = 1500;
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const MONEY_FIELDS = new Set(["balance", "from_balance", "to_balance"]);
+const paiseFormat = new Intl.NumberFormat("en-IN");
+const byId = (id) => document.getElementById(id);
+
+byId("guide-link").addEventListener("click", () => { byId("guide").open = true; });
+
+const balances = new Map();
+const cards = new Map();
+let wallets = [];
+let storageEnabled = true;
+let busy = false;
+let refreshing = false;
+let lastPayment = null;
+let dialogAction = null;
+
+function feedback(node, message, tone = "") {
+  node.textContent = message;
+  node.dataset.tone = tone;
+  node.hidden = !message;
+}
+
+function storedWallets() {
+  const data = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+  if (!Array.isArray(data)) return [];
+  const ids = new Set();
+  return data.filter((id) => {
+    if (typeof id !== "string" || !UUID.test(id) || ids.has(id)) return false;
+    ids.add(id);
+    return true;
+  }).slice(0, MAX_WALLETS);
+}
+
+function loadWallets() {
+  if (!storageEnabled) return wallets;
+  try {
+    return storedWallets();
+  } catch {
+    keepWalletsInMemory();
+    return wallets;
+  }
+}
+
+function keepWalletsInMemory() {
+  // Once storage fails, the current tab is the source of truth for its wallet list.
+  storageEnabled = false;
+  feedback(byId("storage-notice"), "Browser storage is unavailable. Wallet IDs stay in this tab until you close or reload it. Copy any IDs you want to keep.", "error");
+}
+
+function saveWallets(next) {
+  useWallets(next);
+  if (!storageEnabled) return;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    keepWalletsInMemory();
+  }
+}
+
+function walletIdPrefix(id) {
+  return id.slice(0, 8);
+}
+
+function walletName(id) {
+  return "Wallet " + (wallets.indexOf(id) + 1) + " (" + walletIdPrefix(id) + ")";
+}
+
+function fillOptions(select, ids) {
+  const selected = select.value;
+  select.replaceChildren();
+  for (const id of ids) {
+    const option = document.createElement("option");
+    option.value = id;
+    option.textContent = walletName(id);
+    select.append(option);
+  }
+  if (ids.includes(selected)) select.value = selected;
+}
+
+function useWallets(next) {
+  wallets = next;
+  for (const id of balances.keys()) {
+    if (!wallets.includes(id)) balances.delete(id);
+  }
+  cards.clear();
+  const container = byId("wallets");
+  container.replaceChildren();
+  for (const id of wallets) {
+    const card = byId("wallet-card").content.firstElementChild.cloneNode(true);
+    card.querySelector("[data-name]").textContent = walletName(id);
+    card.querySelector("[data-id]").textContent = id;
+    for (const button of card.querySelectorAll("button")) {
+      button.addEventListener("click", () => {
+        if (button.dataset.action === "remove") {
+          void editWallets(() => saveWallets(loadWallets().filter((other) => other !== id)));
+        } else {
+          openPayment(id, button.dataset.action);
+        }
+      });
+    }
+    cards.set(id, card);
+    container.append(card);
+  }
+  byId("empty").hidden = wallets.length > 0;
+  byId("count").textContent = wallets.length + " / " + MAX_WALLETS;
+  fillOptions(byId("burst-from"), wallets);
+  chooseBurstDestination();
+  if (dialogAction) {
+    const { id, type } = dialogAction;
+    const destination = byId("dialog-destination");
+    const to = type === "transfer" ? destination.value : "";
+    if (!wallets.includes(id) || (to && !wallets.includes(to))) {
+      dialogAction = null;
+      byId("payment-dialog").close();
+      feedback(byId("notice"), "Payment closed because a selected wallet was removed from view.", "error");
+    } else {
+      byId("dialog-source").textContent = walletName(id);
+      if (type === "transfer") fillOptions(destination, wallets.filter((other) => other !== id));
+    }
+  }
+  paintBalances();
+  updateControls();
+}
+
+function chooseBurstDestination() {
+  fillOptions(byId("burst-to"), wallets.filter((id) => id !== byId("burst-from").value));
+}
+
+function updateControls() {
+  byId("create").disabled = busy || wallets.length >= MAX_WALLETS;
+  byId("run-burst").disabled = busy || wallets.length < 2;
+  byId("burst-from").disabled = busy || wallets.length < 2;
+  byId("burst-to").disabled = busy || wallets.length < 2;
+  byId("burst-amount").disabled = busy || wallets.length < 2;
+  byId("retry").disabled = busy || !lastPayment;
+  for (const card of cards.values()) {
+    for (const button of card.querySelectorAll("button")) {
+      button.disabled = busy || (button.dataset.action === "transfer" && wallets.length < 2);
+    }
+  }
+  byId("dialog-submit").disabled = busy || (dialogAction?.type === "transfer" && wallets.length < 2);
+}
+
+function formatPaise(value) {
+  return value === null ? "—" : paiseFormat.format(value);
+}
+
+function paintBalances() {
+  let total = 0n;
+  let complete = true;
+  let problem = false;
+  for (const [id, card] of cards) {
+    const entry = balances.get(id);
+    card.querySelector("[data-balance]").textContent = formatPaise(entry?.amount ?? null);
+    feedback(card.querySelector("[data-error]"), entry?.error ?? "");
+    if (entry?.amount === undefined) complete = false;
+    else total += entry.amount;
+    if (entry?.error) problem = true;
+  }
+  byId("total").textContent = formatPaise(complete ? total : null);
+  const health = byId("health");
+  health.dataset.state = problem ? "error" : complete && wallets.length ? "ok" : "";
+  const text = !wallets.length ? "Add a wallet to start polling"
+    : problem ? "Some balances are unavailable"
+    : complete ? "Balances refresh every 1.5s" : "Reading wallet balances";
+  if (health.textContent !== text) health.textContent = text;
+}
+
+async function api(path, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(path, { ...options, cache: "no-store", signal: controller.signal });
+    const data = JSON.parse(await response.text(), (key, value, context) => {
+      if (!MONEY_FIELDS.has(key) || typeof value !== "number") return value;
+      // Use the JSON integer token to avoid rounding balances beyond Number's safe range.
+      if (context?.source) return BigInt(context.source);
+      if (Number.isSafeInteger(value)) return BigInt(value);
+      throw new Error("This balance needs a newer browser to display it exactly.");
+    });
+    return {
+      status: response.status,
+      ok: response.ok,
+      replayed: response.headers.get("Idempotent-Replayed") === "true",
+      data,
+    };
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error("The request timed out.");
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function apiError(reply) {
+  const code = reply.data?.error?.code;
+  const message = reply.data?.error?.message;
+  return code && message ? code + ": " + message : "HTTP " + reply.status;
+}
+
+async function getBalance(id) {
+  const reply = await api("/accounts/" + encodeURIComponent(id));
+  if (!reply.ok) throw new Error(apiError(reply));
+  if (typeof reply.data.balance !== "bigint") throw new Error("The server returned an invalid balance.");
+  return reply.data.balance;
+}
+
+async function refreshBalances() {
+  if (refreshing || busy) return;
+  refreshing = true;
+  const snapshot = wallets.slice();
+  try {
+    await Promise.all(snapshot.map(async (id) => {
+      try {
+        const amount = await getBalance(id);
+        if (wallets.includes(id)) balances.set(id, { amount });
+      } catch (error) {
+        if (wallets.includes(id)) balances.set(id, { error: error.message });
+      }
+    }));
+    paintBalances();
+  } finally {
+    refreshing = false;
+  }
+}
+
+async function runAction(action) {
+  if (busy) return;
+  busy = true;
+  updateControls();
+  feedback(byId("notice"), "");
+  try {
+    await action();
+  } catch (error) {
+    feedback(byId("notice"), error.message, "error");
+  } finally {
+    busy = false;
+    updateControls();
+    void refreshBalances();
+  }
+}
+
+function editWallets(action) {
+  // Serialize edits across tabs where the browser supports Web Locks.
+  return runAction(() => storageEnabled && navigator.locks ? navigator.locks.request(STORAGE_KEY, action) : action());
+}
+
+function parseAmount(value) {
+  if (!/^[0-9]{1,19}$/.test(value)) throw new Error("Enter a positive whole number of paise.");
+  const amount = BigInt(value);
+  if (amount < 1n || amount > MAX_AMOUNT) throw new Error("Enter 1 to 9,223,372,036,854,775,807 paise.");
+  return amount;
+}
+
+function transferBody(from, to, amount) {
+  return '{"from":' + JSON.stringify(from) + ',"to":' + JSON.stringify(to) + ',"amount":' + amount + '}';
+}
+
+function requestKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function openPayment(id, type) {
+  dialogAction = { id, type };
+  const isTransfer = type === "transfer";
+  byId("dialog-title").textContent = isTransfer ? "Transfer money" : "Deposit money";
+  byId("dialog-source").textContent = walletName(id);
+  byId("dialog-destination-label").hidden = !isTransfer;
+  byId("dialog-destination").required = isTransfer;
+  if (isTransfer) fillOptions(byId("dialog-destination"), wallets.filter((other) => other !== id));
+  byId("dialog-amount").value = "";
+  byId("dialog-submit").textContent = isTransfer ? "Transfer" : "Deposit";
+  feedback(byId("dialog-error"), "");
+  byId("payment-dialog").showModal();
+  byId("dialog-amount").focus();
+}
+
+function postPayment(payment) {
+  return api(payment.path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": payment.key },
+    body: payment.body,
+  });
+}
+
+async function sendPayment(payment) {
+  byId("payment-empty").hidden = true;
+  byId("payment-result").hidden = false;
+  byId("retry").hidden = false;
+  byId("payment-title").textContent = payment.label;
+  byId("payment-key").textContent = payment.key;
+  feedback(byId("payment-status"), "Sending request…");
+  feedback(byId("payment-detail"), "");
+  try {
+    const reply = await postPayment(payment);
+    const result = reply.ok ? "Accepted" : apiError(reply);
+    const status = "HTTP " + reply.status + (reply.replayed ? " · Replayed · " : " · ") + result;
+    feedback(byId("payment-status"), status, reply.ok ? "ok" : "error");
+    if (reply.replayed) {
+      feedback(byId("payment-detail"), "Idempotent-Replayed: true. This is the original outcome.");
+    }
+  } catch (error) {
+    feedback(byId("payment-status"), error.message + " The outcome is unknown. Retry the same request.", "error");
+  }
+}
+
+byId("create").addEventListener("click", () => editWallets(async () => {
+  const tracked = loadWallets();
+  if (tracked.length >= MAX_WALLETS) {
+    useWallets(tracked);
+    throw new Error("This browser is already tracking eight wallets.");
+  }
+  const reply = await api("/accounts", { method: "POST" });
+  if (!reply.ok) throw new Error(apiError(reply));
+  const id = reply.data.id;
+  if (typeof id !== "string" || !UUID.test(id)) throw new Error("The server did not return a wallet ID.");
+  const current = loadWallets();
+  if (current.length >= MAX_WALLETS) {
+    useWallets(current);
+    throw new Error("Wallet " + id + " was created, but this browser is already tracking eight wallets.");
+  }
+  balances.set(id, { amount: reply.data.balance });
+  saveWallets([...current, id]);
+  feedback(byId("notice"), walletName(id) + " created.");
+}));
+
+byId("dialog-cancel").addEventListener("click", () => byId("payment-dialog").close());
+byId("payment-dialog").addEventListener("close", () => { dialogAction = null; });
+byId("payment-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!dialogAction || busy) return;
+  const { id: from, type } = dialogAction;
+  const to = byId("dialog-destination").value;
+  let amount;
+  try {
+    amount = parseAmount(byId("dialog-amount").value);
+    if (type === "transfer" && (!wallets.includes(to) || from === to)) throw new Error("Choose another wallet.");
+  } catch (error) {
+    feedback(byId("dialog-error"), error.message, "error");
+    return;
+  }
+  const value = formatPaise(amount) + " paise";
+  const source = "wallet " + walletIdPrefix(from);
+  const payment = type === "transfer"
+    ? {
+        path: "/transfers",
+        body: transferBody(from, to, amount),
+        label: "Transfer " + value + " from " + source + " to wallet " + walletIdPrefix(to),
+      }
+    : {
+        path: "/accounts/" + encodeURIComponent(from) + "/deposits",
+        body: '{"amount":' + amount + '}',
+        label: "Deposit " + value + " into " + source,
+      };
+  payment.key = requestKey();
+  lastPayment = payment;
+  byId("payment-dialog").close();
+  void runAction(() => sendPayment(payment));
+});
+
+byId("retry").addEventListener("click", () => {
+  if (lastPayment) void runAction(() => sendPayment(lastPayment));
+});
+
+byId("burst-from").addEventListener("change", chooseBurstDestination);
+byId("burst").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void runAction(async () => {
+    const from = byId("burst-from").value;
+    const to = byId("burst-to").value;
+    const amount = parseAmount(byId("burst-amount").value);
+    if (!wallets.includes(from) || !wallets.includes(to) || from === to) throw new Error("Choose two different wallets.");
+    const total = async () => {
+      const [a, b] = await Promise.all([getBalance(from), getBalance(to)]);
+      return a + b;
+    };
+    const before = await total();
+    byId("burst-result").hidden = false;
+    byId("burst-before").textContent = formatPaise(before);
+    byId("burst-after").textContent = "—";
+    feedback(byId("burst-summary"), "Sending 20 transfers…");
+    const body = transferBody(from, to, amount);
+    const replies = await Promise.allSettled(Array.from({ length: BURST_SIZE }, () =>
+      postPayment({ path: "/transfers", body, key: requestKey() })
+    ));
+    const succeeded = replies.filter((reply) => reply.status === "fulfilled" && reply.value.ok).length;
+    const refused = replies.filter((reply) => reply.status === "fulfilled" && [404, 422].includes(reply.value.status)).length;
+    const other = replies.length - succeeded - refused;
+    const summary = succeeded + " succeeded · " + refused + " refused · " + other + " other errors";
+    try {
+      const after = await total();
+      byId("burst-after").textContent = formatPaise(after);
+      const change = before === after ? "Total unchanged." : "Total changed. Check for other wallet activity.";
+      feedback(byId("burst-summary"), summary + ". " + change, before === after && !other ? "ok" : "error");
+    } catch (error) {
+      feedback(byId("burst-summary"), summary + ". Could not read the final total: " + error.message, "error");
+    }
+  });
+});
+
+window.addEventListener("storage", (event) => {
+  if (storageEnabled && event.storageArea === localStorage && (event.key === STORAGE_KEY || event.key === null)) {
+    useWallets(loadWallets());
+    void refreshBalances();
+  }
+});
+
+useWallets(loadWallets());
+void refreshBalances();
+setInterval(() => { void refreshBalances(); }, POLL_MS);
+</script>
+</body>
+</html>

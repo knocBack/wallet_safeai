@@ -96,7 +96,8 @@ Test setup: one temp-file database per test (`tempfile`), never `sqlite::memory:
 - **M1 Domain and engine:** types, engine, unit tests. No IO.
 - **M2 DB, coordinator and idempotency:** schema, pragmas, the full lifecycle above including key lookup after `BEGIN IMMEDIATE`, canonical request, replay and conflict. Include rollback, sequential and concurrent duplicate-key tests, concurrent overspend, and a simple concurrent conservation test using N transfers between two wallets in both directions; assert the sum is unchanged and neither balance is negative.
 - **M3 HTTP:** router, required `Idempotency-Key`, error mapping, `cargo run`, and the core HTTP tests. Use `Result<Json<T>, JsonRejection>` and `Result<Path<T>, PathRejection>` in handlers and map rejections to the 400 error envelope. **The core is complete here.**
-- **M4 Concurrency and docs (post-timebox):** randomized concurrent conservation and audit reconciliation, a restart test, and a final README (run, API, trade-offs, limitations, one improvement).
+- **M4 Concurrency and docs (post-timebox):** randomized concurrent conservation and audit reconciliation, a restart test, and a final README (run, API, trade-offs, limitations, future improvements).
+- **UI and API docs (post-timebox):** serve a single static wallet sandbox at `/` with balance polling, cross-tab wallet tracking, deposits, transfers, same-key retry, and a 20-transfer burst, plus interactive API docs at `/docs` and the spec at `/openapi.json` using the existing payment API.
 
 ## 7. Out of scope
 
@@ -109,4 +110,4 @@ Auth, pagination, transaction history API, double-entry, idempotency TTL, metric
 - The idempotency table grows without bound.
 - A replayed success shows historical balances.
 - If a `COMMIT` errors, the outcome is ambiguous to the client. Retrying with the same key resolves it.
-- **One improvement:** make double-entry ledger rows the source of truth and derive balances from them. The audit table is already halfway there.
+- **Future improvements:** shard by account, make the SQL layer portable beyond SQLite, and issue idempotency keys on the server.
