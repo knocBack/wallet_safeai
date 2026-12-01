@@ -11,7 +11,8 @@ cargo run
 ```
 
 The API listens on `http://127.0.0.1:3000`. It creates `wallet.db` in the working
-directory by default. Set `DATABASE_URL` to use another SQLite file.
+directory by default. Set `DATABASE_URL` to use another SQLite file and
+`WALLET_ADDR` to listen on another address.
 
 ## API
 
@@ -49,13 +50,35 @@ Errors have the shape `{"error":{"code":"<code>","message":"..."}}`.
 
 ```sh
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --all-features -- -D warnings
 cargo test
+cargo test --features fault-injection --test crash checkpoint
 ```
 
 The test suite checks the domain rules, SQLite transactions, and HTTP contract.
 It includes concurrent duplicate requests, overspending, rollback, randomized
 conservation with audit reconciliation, and reopening the database file.
+
+### Crash and fault tests
+
+`tests/crash.rs` starts the real binary on a temporary SQLite file and an ephemeral
+loopback port. On Unix, SIGKILL stops the server without running shutdown code.
+
+| Scenario | What the tests check |
+| --- | --- |
+| Kill during concurrent transfers | Each of three recoveries checks database integrity, audit chains, conservation, and acknowledged payments. Retries resolve interrupted requests. A serial model reproduces the replies and final balances in stored write order. |
+| Kill before `COMMIT` | No payment effects survive. Retrying applies the payment once. |
+| Kill after `COMMIT`, before a reply | The payment survives. Retrying the same key returns the committed outcome. |
+| External SQLite writer | A lock held past the busy timeout returns `503` with `Retry-After: 1`. A retry succeeds after the lock is released. |
+| Disconnect during a payment | The client closes its socket after the server accepts the request. The payment still commits and a retry replays it. |
+| SQLite page limit | `tests/http.rs` verifies `SQLITE_FULL`, a generic `500`, atomic rollback, and a successful retry once the cap is removed. |
+
+The `fault-injection` feature enables the three checkpoint tests. Their child
+processes pause a selected key at an explicit checkpoint. The parent kills the
+child or releases it through stdin. Regular builds omit these hooks.
+
+The tests cover process crashes and SQLite page exhaustion. Power loss, OS
+crashes, and physical disk exhaustion are outside their scope.
 
 Import the [Wallet API Postman collection](postman/wallet.postman_collection.json)
 and run the whole collection in order with the Collection Runner. It creates two

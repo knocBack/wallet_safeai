@@ -427,6 +427,127 @@ async fn internal_errors_hide_database_details() {
 }
 
 #[tokio::test]
+async fn disk_full_returns_500_without_partial_state_and_retry_applies_once() {
+    use wallet::db::{self, AppError};
+    use wallet::domain::{AccountId, Amount, IdempotencyKey, Transfer};
+
+    const FUNDS: i64 = 1_000_000;
+    let app = TestApp::new().await;
+    let from = app.create_account().await;
+    let to = app.create_account().await;
+    assert_eq!(
+        app.deposit(&from, FUNDS, "fund").await.status,
+        StatusCode::OK
+    );
+
+    // Cap this connection at the current page count to inject SQLITE_FULL.
+    let (pages,): (i64,) = sqlx::query_as("PRAGMA page_count")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let options = (*app.pool.connect_options())
+        .clone()
+        .pragma("max_page_count", pages.to_string());
+    let limited = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let limit: (i64,) = sqlx::query_as("PRAGMA max_page_count")
+        .fetch_one(&limited)
+        .await
+        .unwrap();
+    assert_eq!(limit, (pages,));
+    let full_disk = wallet::app(limited.clone());
+    let transfer = |key: &str| {
+        Request::post("/transfers")
+            .header(KEY, key)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"from": from, "to": to, "amount": 1}).to_string(),
+            ))
+            .unwrap()
+    };
+    let mut paid = 0;
+    let failed_key = loop {
+        assert!(paid < 1_000, "the page limit was never reached");
+        let key = format!("full-{paid}");
+        let reply = send(&full_disk, transfer(&key)).await;
+        if reply.status == StatusCode::INTERNAL_SERVER_ERROR {
+            reply.assert_error(StatusCode::INTERNAL_SERVER_ERROR, "internal");
+            break key;
+        }
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        paid += 1;
+    };
+
+    // The generic HTTP 500 hides the cause. Confirm the same write hits SQLITE_FULL.
+    let error = db::transfer(
+        &limited,
+        IdempotencyKey::parse(&failed_key).unwrap(),
+        Transfer {
+            from: AccountId::parse(&from).unwrap(),
+            to: AccountId::parse(&to).unwrap(),
+            amount: Amount::new(1).unwrap(),
+        },
+    )
+    .await
+    .unwrap_err();
+    let AppError::Internal(source) = error else {
+        panic!("expected a storage error, got {error:?}");
+    };
+    let code = source
+        .downcast_ref::<sqlx::Error>()
+        .and_then(sqlx::Error::as_database_error)
+        .and_then(|error| error.code());
+    assert_eq!(
+        code.as_deref(),
+        Some("13"),
+        "expected SQLITE_FULL, got {source:?}"
+    );
+    // The failed transfer left no balance change, transaction, or audit row behind.
+    assert_eq!(
+        (app.balance(&from).await, app.balance(&to).await),
+        (FUNDS - paid, paid)
+    );
+    let (transactions, audit, failed): (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM transactions), (SELECT count(*) FROM audit),
+                (SELECT count(*) FROM transactions WHERE idempotency_key = ?)",
+    )
+    .bind(&failed_key)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!((transactions, audit, failed), (1 + paid, 1 + 2 * paid, 0));
+    let mismatched: (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM wallets WHERE balance <>
+         (SELECT COALESCE(SUM(delta), 0) FROM audit WHERE wallet_id = wallets.id)",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(mismatched, (0,));
+
+    // Lift the cap on the replacement connection and retry through the same router.
+    let relaxed_limit = format!("PRAGMA max_page_count = {}", pages + 100);
+    let limit: (i64,) = sqlx::query_as(&relaxed_limit)
+        .fetch_one(&limited)
+        .await
+        .unwrap();
+    assert_eq!(limit, (pages + 100,));
+    let retry = send(&full_disk, transfer(&failed_key)).await;
+    assert_eq!(retry.status, StatusCode::OK, "{}", retry.body);
+    assert!(!retry.headers.contains_key(REPLAYED));
+    send(&full_disk, transfer(&failed_key))
+        .await
+        .assert_replay_of(&retry);
+    assert_eq!(
+        (app.balance(&from).await, app.balance(&to).await),
+        (FUNDS - paid - 1, paid + 1)
+    );
+}
+
+#[tokio::test]
 async fn router_errors_use_the_json_envelope() {
     let app = TestApp::new().await;
     app.request(Method::GET, "/unknown-route", None, None)

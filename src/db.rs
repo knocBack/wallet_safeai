@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::{Connection, SqliteConnection, SqlitePool};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -191,9 +191,23 @@ async fn transact(
     key: IdempotencyKey,
     operation: Operation,
 ) -> Result<OperationResult, AppError> {
+    let mut connection = pool.acquire().await?;
+    let result = transact_on(&mut connection, key, operation).await;
+    if matches!(result, Err(AppError::Internal(_))) {
+        // SQLite can roll back on its own, leaving SQLx's transaction state stale.
+        connection.close_on_drop();
+    }
+    result
+}
+
+async fn transact_on(
+    connection: &mut SqliteConnection,
+    key: IdempotencyKey,
+    operation: Operation,
+) -> Result<OperationResult, AppError> {
     let request_json = serde_json::to_string(&operation).map_err(AppError::internal)?;
     // Lock writes before looking up the key so concurrent requests cannot both claim it.
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let mut tx = connection.begin_with("BEGIN IMMEDIATE").await?;
 
     let stored = sqlx::query_as::<_, (String, String)>(
         "SELECT request, outcome FROM transactions WHERE idempotency_key = ?",
@@ -269,9 +283,26 @@ async fn transact(
         .await?;
     }
 
+    #[cfg(feature = "fault-injection")]
+    pause_at_checkpoint("before-commit", key.as_str()).await;
     tx.commit().await?;
+    #[cfg(feature = "fault-injection")]
+    pause_at_checkpoint("after-commit", key.as_str()).await;
     Ok(OperationResult {
         outcome: decision.outcome,
         replayed: false,
     })
+}
+
+#[cfg(feature = "fault-injection")]
+async fn pause_at_checkpoint(phase: &str, key: &str) {
+    use tokio::io::AsyncReadExt;
+
+    if std::env::var("WALLET_TEST_CHECKPOINT").is_ok_and(|value| value == phase)
+        && std::env::var("WALLET_TEST_KEY").is_ok_and(|value| value == key)
+    {
+        // The parent test kills the child or writes a byte to let the payment continue.
+        println!("wallet-test: {phase}");
+        let _ = tokio::io::stdin().read_u8().await;
+    }
 }
