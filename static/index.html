@@ -358,12 +358,15 @@ function useWallets(next) {
   chooseBurstDestination();
   if (dialogAction) {
     const { id, type } = dialogAction;
-    if (!wallets.includes(id)) {
+    const destination = byId("dialog-destination");
+    const to = type === "transfer" ? destination.value : "";
+    if (!wallets.includes(id) || (to && !wallets.includes(to))) {
       dialogAction = null;
       byId("payment-dialog").close();
+      feedback(byId("notice"), "Payment closed because a selected wallet was removed from view.", "error");
     } else {
       byId("dialog-source").textContent = walletName(id);
-      if (type === "transfer") fillOptions(byId("dialog-destination"), wallets.filter((other) => other !== id));
+      if (type === "transfer") fillOptions(destination, wallets.filter((other) => other !== id));
     }
   }
   paintBalances();

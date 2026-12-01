@@ -60,15 +60,17 @@ use the app. The first build downloads and compiles dependencies.
    `Idempotent-Replayed: true`. The balances stay at 75 and 25.
 5. In **Concurrent burst**, send 1 paise per transfer from Wallet 1 to Wallet 2.
    All 20 transfers should succeed. The card shows **100 paise before and
-   after**.
+   after**, and the wallet balances end at **55** and **45** paise.
+
+![Wallet Sandbox showing balances of 55 and 45 paise, a replayed payment, and 20 successful transfers](docs/wallet-preview.png)
 
 The in-app **UI guide** shows these controls. The browser tracks up to eight
 wallet IDs and shares that list across tabs on the same address. Balances
 refresh every 1.5 seconds. **Remove from view** removes an ID from this list.
 The account and balance stay in SQLite.
 
-If the browser blocks local storage, the IDs stay in the current tab. Copy
-any IDs you want to keep before closing or reloading it.
+If browser storage is unavailable or full, the IDs stay in the current tab.
+Copy any IDs you want to keep before closing or reloading it.
 
 ## Run checks
 
@@ -169,6 +171,10 @@ a separate file on macOS or Linux, run
 `DATABASE_URL=sqlite://demo.db cargo run --locked`. On Windows PowerShell,
 set `$env:DATABASE_URL = 'sqlite://demo.db'` before running
 `cargo run --locked`.
+
+If port 3000 is busy, use `WALLET_ADDR=127.0.0.1:3001 cargo run --locked`
+on macOS or Linux. In PowerShell, set `$env:WALLET_ADDR = '127.0.0.1:3001'`
+first. Open the address printed by the server.
 
 The payment engine uses checked integer arithmetic. SQLite takes a write lock
 before checking the idempotency key and commits balances, outcomes, and audit
