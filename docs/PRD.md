@@ -62,14 +62,14 @@ audit(id INTEGER PK, transaction_id TEXT NOT NULL REFERENCES transactions(id),
 ## 4. Transaction lifecycle (deposit and transfer)
 
 1. Run the whole operation in `tokio::spawn`, so a client disconnecting can't cancel it half-way.
-2. `pool.begin_with("BEGIN IMMEDIATE")`. The idempotency check must happen after this; never before.
+2. Acquire a pooled connection and start `BEGIN IMMEDIATE` before checking idempotency.
 3. Look up the key:
    - same `request` → return the stored outcome as a replay
    - different `request` → 409
    - in both cases, roll back and return
 4. Load the wallets → call the engine → get a `Decision`.
 5. Apply the effects. Each `UPDATE` must affect exactly one row; anything else is an internal error. Insert the `transactions` row with the outcome, then insert the audit rows so their foreign key has a parent.
-6. `COMMIT`, and respond only after it succeeds. Any error → roll back (the transaction drops) and map to 503 or 500. Nothing is persisted.
+6. Respond only after `COMMIT` succeeds. Map storage errors to 503 or 500 and discard pooled connections after internal transaction errors. If the client cannot tell whether the commit completed, retry with the same key.
 7. GET balance is a plain read with no explicit transaction (WAL snapshot).
 
 ## 5. Guarantees and the tests that prove them
