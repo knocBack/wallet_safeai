@@ -50,6 +50,7 @@ Errors have the shape `{"error":{"code":"<code>","message":"..."}}`.
 
 ```sh
 cargo fmt --check
+cargo clippy --all-targets -- -D warnings
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test
 cargo test --features fault-injection --test crash checkpoint

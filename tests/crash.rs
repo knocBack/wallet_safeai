@@ -544,6 +544,7 @@ async fn sigkill_during_concurrent_transfers_recovers_to_a_serial_history() {
     }
     let deposited = FUNDING * i64::try_from(ACCOUNTS).unwrap();
 
+    let mut unknown_total = 0;
     for round in 0..ROUNDS {
         let acknowledged = Arc::new(AtomicUsize::new(0));
         let stopping = Arc::new(AtomicBool::new(false));
@@ -578,6 +579,7 @@ async fn sigkill_during_concurrent_transfers_recovers_to_a_serial_history() {
                 history.push(attempt);
             }
         }
+        unknown_total += unknown.len();
         server = Server::start(&url, None).await;
         assert_consistent(&url, deposited, &history).await;
         let committed: HashSet<_> = stored_keys(&url).await.into_iter().collect();
@@ -605,6 +607,11 @@ async fn sigkill_during_concurrent_transfers_recovers_to_a_serial_history() {
         }
         assert_consistent(&url, deposited, &history).await;
     }
+    assert!(
+        unknown_total > 0,
+        "no dispatched transfer lost its reply across {ROUNDS} kills"
+    );
+
     // Run the history through the model in commit order. Every reply the client
     // saw must match the model at that point, so the outcome is the same as running
     // the payments one at a time.
