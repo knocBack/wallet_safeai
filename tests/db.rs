@@ -674,3 +674,134 @@ async fn concurrent_transfers_in_both_directions_conserve_money() {
         assert_eq!(audit_sum, expected, "audit total for wallet {wallet_id}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn randomized_concurrent_transfers_conserve_money_and_reconcile_audit() {
+    const SEED: u64 = 0x5EED;
+    const TASKS: usize = 64;
+    let (_dir, pool) = database().await;
+    let mut wallets = Vec::new();
+    let mut deposits = 0;
+    let mut deposited = 0;
+    for (index, paise) in [17, 0, 14, 6, 0, 9].into_iter().enumerate() {
+        let id = db::create_account(&pool).await.unwrap().id;
+        wallets.push(id);
+        if paise > 0 {
+            fund(&pool, id, paise, &format!("fund-{index}")).await;
+            deposits += 1;
+            deposited += paise;
+        }
+    }
+
+    let mut rng = fastrand::Rng::with_seed(SEED);
+    // The small transfer can succeed even if every other request is refused.
+    // The oversized transfer must fail in every execution order.
+    let mut requests = vec![
+        transfer_request(wallets[0], wallets[1], 1),
+        transfer_request(wallets[0], wallets[1], deposited + 1),
+    ];
+    while requests.len() < TASKS {
+        let from = rng.usize(..wallets.len());
+        let to = (from + rng.usize(1..wallets.len())) % wallets.len();
+        requests.push(transfer_request(
+            wallets[from],
+            wallets[to],
+            rng.i64(1..=28),
+        ));
+    }
+    rng.shuffle(&mut requests);
+
+    let start = Arc::new(Barrier::new(TASKS));
+    let mut tasks = JoinSet::new();
+    for (index, request) in requests.into_iter().enumerate() {
+        let (pool, start) = (pool.clone(), Arc::clone(&start));
+        tasks.spawn(async move {
+            start.wait().await;
+            let result = db::transfer(&pool, key(&format!("random-{index}")), request)
+                .await
+                .unwrap_or_else(|error| panic!("seed {SEED:#x}, transfer {index}: {error:?}"));
+            assert!(!result.replayed, "each transfer uses a distinct key");
+            result.outcome
+        });
+    }
+
+    let mut successes = 0;
+    let mut refusals = 0;
+    while let Some(result) = tasks.join_next().await {
+        match result.unwrap() {
+            Outcome::Transfer { .. } => successes += 1,
+            Outcome::Refused(Refusal::InsufficientFunds) => refusals += 1,
+            other => panic!("seed {SEED:#x}: unexpected outcome {other:?}"),
+        }
+    }
+    let attempts = i64::try_from(TASKS).unwrap();
+    assert_eq!(successes + refusals, attempts);
+    assert!(successes > 0 && refusals > 0);
+    assert_eq!(
+        row_counts(&pool).await,
+        (deposits + attempts, deposits + 2 * successes)
+    );
+
+    // Include wallets with no audit rows so a zero balance is checked too.
+    let rows: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT wallets.id, wallets.balance, COALESCE(SUM(audit.delta), 0)
+         FROM wallets LEFT JOIN audit ON audit.wallet_id = wallets.id
+         GROUP BY wallets.id, wallets.balance",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), wallets.len());
+    let total: i64 = rows.iter().map(|(_, balance, _)| balance).sum();
+    assert_eq!(total, deposited, "seed {SEED:#x}");
+    for (id, balance, audit_sum) in rows {
+        assert!(balance >= 0, "seed {SEED:#x}, wallet {id}");
+        assert_eq!(audit_sum, balance, "seed {SEED:#x}, wallet {id}");
+    }
+}
+
+#[tokio::test]
+async fn reopening_database_preserves_balances_audit_and_replay() {
+    let (dir, pool) = database().await;
+    let from = db::create_account(&pool).await.unwrap().id;
+    let to = db::create_account(&pool).await.unwrap().id;
+    fund(&pool, from, 40, "fund").await;
+    let request = transfer_request(from, to, 15);
+    let paid = db::transfer(&pool, key("paid"), request).await.unwrap();
+    let Outcome::Transfer { transaction_id, .. } = paid.outcome else {
+        panic!("expected a successful transfer");
+    };
+    assert!(!paid.replayed);
+    let insufficient = transfer_request(from, to, 26);
+    let refused = db::transfer(&pool, key("refused"), insufficient)
+        .await
+        .unwrap();
+    assert_eq!(
+        refused.outcome,
+        Outcome::Refused(Refusal::InsufficientFunds)
+    );
+    assert!(!refused.replayed);
+
+    // Close every connection before opening a new pool on the same file.
+    pool.close().await;
+    drop(pool);
+    let reopened = db::connect(&db_url(&dir)).await.unwrap();
+
+    let replayed_payment = db::transfer(&reopened, key("paid"), request).await.unwrap();
+    assert!(replayed_payment.replayed);
+    assert_eq!(replayed_payment.outcome, paid.outcome);
+    let replayed_refusal = db::transfer(&reopened, key("refused"), insufficient)
+        .await
+        .unwrap();
+    assert!(replayed_refusal.replayed);
+    assert_eq!(replayed_refusal.outcome, refused.outcome);
+    assert_eq!(
+        (balance(&reopened, from).await, balance(&reopened, to).await),
+        (25, 15)
+    );
+    assert_eq!(row_counts(&reopened).await, (3, 3));
+    assert_eq!(
+        audit_rows(&reopened, transaction_id).await,
+        [(from.to_string(), -15, 40, 25), (to.to_string(), 15, 0, 15)]
+    );
+}
