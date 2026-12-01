@@ -15,7 +15,7 @@ All bodies are JSON. Amounts are integer paise. Errors look like `{"error":{"cod
 
 | Status | code | When | Persisted? |
 |---|---|---|---|
-| 400 | `invalid_request` | bad JSON, amount ≤ 0 or not an integer, bad UUID, missing or invalid key (1–255 printable ASCII) | no |
+| 400 | `invalid_request` | bad JSON, missing or unknown body fields, amount ≤ 0 or not an integer, bad UUID, missing or invalid key (1–255 printable ASCII) | no |
 | 404 | `account_not_found` | unknown account | yes (deposit/transfer) |
 | 422 | `insufficient_funds`, `same_account`, `balance_overflow` | business refusal | yes |
 | 409 | `idempotency_key_conflict` | key reused with different request | no |
