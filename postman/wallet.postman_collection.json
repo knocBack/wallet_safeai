@@ -1,0 +1,799 @@
+{
+  "info": {
+    "name": "Wallet API Integration Tests",
+    "description": "Run the whole collection in order against a test wallet server. Each run creates two accounts and namespaces payment keys with a fresh UUID. Payment amounts and balances are in paise. Override base_url to use another test instance.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:3000",
+      "type": "string"
+    },
+    {
+      "key": "run_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "source_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "destination_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "deposit_response",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "transfer_response",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "refusal_response",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test(\"Response is JSON\", function () {",
+          "    const contentType = pm.response.headers.get(\"Content-Type\");",
+          "    pm.expect(contentType).to.match(/^application\\/json(?:;|$)/i);",
+          "});"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Set up wallets",
+      "description": "Create two distinct accounts for this run.",
+      "item": [
+        {
+          "name": "Create source wallet",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Reset values from any previous run before creating accounts.",
+                  "pm.collectionVariables.set(\"run_id\", pm.variables.replaceIn(\"{{$guid}}\"));",
+                  "[\"source_id\", \"destination_id\", \"deposit_response\", \"transfer_response\", \"refusal_response\"]",
+                  "    .forEach(function (key) { pm.collectionVariables.set(key, \"\"); });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201 creates a new zero-balance account\", function () {",
+                  "    pm.response.to.have.status(201);",
+                  "    const account = pm.response.json();",
+                  "    pm.expect(account).to.have.all.keys(\"id\", \"balance\");",
+                  "    pm.expect(account.id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);",
+                  "    pm.expect(account.balance).to.equal(0);",
+                  "    pm.collectionVariables.set(\"source_id\", account.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/accounts"
+          }
+        },
+        {
+          "name": "Create destination wallet",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201 creates a new zero-balance account\", function () {",
+                  "    pm.response.to.have.status(201);",
+                  "    const account = pm.response.json();",
+                  "    pm.expect(account).to.have.all.keys(\"id\", \"balance\");",
+                  "    pm.expect(account.id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);",
+                  "    pm.expect(account.balance).to.equal(0);",
+                  "    pm.expect(account.id).not.to.equal(pm.collectionVariables.get(\"source_id\"));",
+                  "    pm.collectionVariables.set(\"destination_id\", account.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/accounts"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Pay and replay",
+      "description": "Verify successful payments, exact response replay, and conflicts.",
+      "item": [
+        {
+          "name": "Fund the source wallet",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 records one deposit and returns 40 paise\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.headers.has(\"Idempotent-Replayed\")).to.equal(false);",
+                  "    const deposit = pm.response.json();",
+                  "    pm.expect(deposit).to.have.all.keys(\"transaction_id\", \"account_id\", \"balance\");",
+                  "    pm.expect(deposit.transaction_id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);",
+                  "    pm.expect(deposit.account_id).to.equal(pm.collectionVariables.get(\"source_id\"));",
+                  "    pm.expect(deposit.balance).to.equal(40);",
+                  "    pm.collectionVariables.set(\"deposit_response\", pm.response.text());",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}:funding"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/accounts/{{source_id}}/deposits",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 40\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Transfer 15 paise",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 records one transfer and returns both balances\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.headers.has(\"Idempotent-Replayed\")).to.equal(false);",
+                  "    const transfer = pm.response.json();",
+                  "    pm.expect(transfer).to.have.all.keys(\"transaction_id\", \"from_balance\", \"to_balance\");",
+                  "    pm.expect(transfer.transaction_id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);",
+                  "    pm.expect([transfer.from_balance, transfer.to_balance]).to.deep.equal([25, 15]);",
+                  "    pm.collectionVariables.set(\"transfer_response\", pm.response.text());",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}:transfer"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from\": \"{{source_id}}\",\n  \"to\": \"{{destination_id}}\",\n  \"amount\": 15\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Replay the successful transfer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 replays the original response exactly\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.headers.get(\"Idempotent-Replayed\")).to.equal(\"true\");",
+                  "    pm.expect(pm.response.text()).to.equal(pm.collectionVariables.get(\"transfer_response\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}:transfer"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": \"{{destination_id}}\",\n  \"amount\": 15,\n  \"from\": \"{{source_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Replay the deposit after the balance changes",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 replays the original response exactly\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.headers.get(\"Idempotent-Replayed\")).to.equal(\"true\");",
+                  "    pm.expect(pm.response.text()).to.equal(pm.collectionVariables.get(\"deposit_response\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}:funding"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/accounts/{{source_id}}/deposits",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 40\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Reuse the transfer key with another amount",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"409 returns idempotency_key_conflict in the JSON envelope\", function () {",
+                  "    pm.response.to.have.status(409);",
+                  "    pm.expect(pm.response.headers.has(\"Idempotent-Replayed\")).to.equal(false);",
+                  "    const error = pm.response.json();",
+                  "    pm.expect(error).to.have.all.keys(\"error\");",
+                  "    pm.expect(error.error).to.have.all.keys(\"code\", \"message\");",
+                  "    pm.expect(error.error.code).to.equal(\"idempotency_key_conflict\");",
+                  "    pm.expect(error.error.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}:transfer"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from\": \"{{source_id}}\",\n  \"to\": \"{{destination_id}}\",\n  \"amount\": 16\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Refusals and invalid requests",
+      "description": "Compare persisted business refusals with validation errors.",
+      "item": [
+        {
+          "name": "Refuse an underfunded transfer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"422 returns insufficient_funds in the JSON envelope\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "    pm.expect(pm.response.headers.has(\"Idempotent-Replayed\")).to.equal(false);",
+                  "    const error = pm.response.json();",
+                  "    pm.expect(error).to.have.all.keys(\"error\");",
+                  "    pm.expect(error.error).to.have.all.keys(\"code\", \"message\");",
+                  "    pm.expect(error.error.code).to.equal(\"insufficient_funds\");",
+                  "    pm.expect(error.error.message).to.be.a(\"string\").and.not.empty;",
+                  "    pm.collectionVariables.set(\"refusal_response\", pm.response.text());",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}:underfunded"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from\": \"{{source_id}}\",\n  \"to\": \"{{destination_id}}\",\n  \"amount\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Add funds after the refusal",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 records one deposit and returns 35 paise\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.headers.has(\"Idempotent-Replayed\")).to.equal(false);",
+                  "    const deposit = pm.response.json();",
+                  "    pm.expect(deposit).to.have.all.keys(\"transaction_id\", \"account_id\", \"balance\");",
+                  "    pm.expect(deposit.transaction_id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);",
+                  "    pm.expect(deposit.account_id).to.equal(pm.collectionVariables.get(\"source_id\"));",
+                  "    pm.expect(deposit.balance).to.equal(35);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}:top-up"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/accounts/{{source_id}}/deposits",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 10\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Replay the refusal after adding funds",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"422 replays the original response exactly\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "    pm.expect(pm.response.headers.get(\"Idempotent-Replayed\")).to.equal(\"true\");",
+                  "    pm.expect(pm.response.text()).to.equal(pm.collectionVariables.get(\"refusal_response\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}:underfunded"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from\": \"{{source_id}}\",\n  \"to\": \"{{destination_id}}\",\n  \"amount\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Retry the funded transfer with a fresh key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 records one transfer and returns both balances\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.headers.has(\"Idempotent-Replayed\")).to.equal(false);",
+                  "    const transfer = pm.response.json();",
+                  "    pm.expect(transfer).to.have.all.keys(\"transaction_id\", \"from_balance\", \"to_balance\");",
+                  "    pm.expect(transfer.transaction_id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);",
+                  "    pm.expect([transfer.from_balance, transfer.to_balance]).to.deep.equal([5, 45]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}:fresh-transfer"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from\": \"{{source_id}}\",\n  \"to\": \"{{destination_id}}\",\n  \"amount\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Reject a deposit of zero",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 returns invalid_request in the JSON envelope\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.headers.has(\"Idempotent-Replayed\")).to.equal(false);",
+                  "    const error = pm.response.json();",
+                  "    pm.expect(error).to.have.all.keys(\"error\");",
+                  "    pm.expect(error.error).to.have.all.keys(\"code\", \"message\");",
+                  "    pm.expect(error.error.code).to.equal(\"invalid_request\");",
+                  "    pm.expect(error.error.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}:correctable"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/accounts/{{source_id}}/deposits",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Correct the amount using the same key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 records one deposit and returns 6 paise\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.headers.has(\"Idempotent-Replayed\")).to.equal(false);",
+                  "    const deposit = pm.response.json();",
+                  "    pm.expect(deposit).to.have.all.keys(\"transaction_id\", \"account_id\", \"balance\");",
+                  "    pm.expect(deposit.transaction_id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);",
+                  "    pm.expect(deposit.account_id).to.equal(pm.collectionVariables.get(\"source_id\"));",
+                  "    pm.expect(deposit.balance).to.equal(6);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}:correctable"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/accounts/{{source_id}}/deposits",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Reject a transfer without a key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 returns invalid_request in the JSON envelope\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.headers.has(\"Idempotent-Replayed\")).to.equal(false);",
+                  "    const error = pm.response.json();",
+                  "    pm.expect(error).to.have.all.keys(\"error\");",
+                  "    pm.expect(error.error).to.have.all.keys(\"code\", \"message\");",
+                  "    pm.expect(error.error.code).to.equal(\"invalid_request\");",
+                  "    pm.expect(error.error.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from\": \"{{source_id}}\",\n  \"to\": \"{{destination_id}}\",\n  \"amount\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Refuse a self-transfer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"422 returns same_account in the JSON envelope\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "    pm.expect(pm.response.headers.has(\"Idempotent-Replayed\")).to.equal(false);",
+                  "    const error = pm.response.json();",
+                  "    pm.expect(error).to.have.all.keys(\"error\");",
+                  "    pm.expect(error.error).to.have.all.keys(\"code\", \"message\");",
+                  "    pm.expect(error.error.code).to.equal(\"same_account\");",
+                  "    pm.expect(error.error.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}:same-account"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from\": \"{{source_id}}\",\n  \"to\": \"{{source_id}}\",\n  \"amount\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Read a missing account",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404 returns account_not_found in the JSON envelope\", function () {",
+                  "    pm.response.to.have.status(404);",
+                  "    pm.expect(pm.response.headers.has(\"Idempotent-Replayed\")).to.equal(false);",
+                  "    const error = pm.response.json();",
+                  "    pm.expect(error).to.have.all.keys(\"error\");",
+                  "    pm.expect(error.error).to.have.all.keys(\"code\", \"message\");",
+                  "    pm.expect(error.error.code).to.equal(\"account_not_found\");",
+                  "    pm.expect(error.error.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/accounts/{{$guid}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Verify final balances",
+      "description": "The balances total 51 paise, exactly the sum of successful deposits.",
+      "item": [
+        {
+          "name": "Read final source balance",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 reports the final balance of 6 paise\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json()).to.deep.equal({",
+                  "        id: pm.collectionVariables.get(\"source_id\"),",
+                  "        balance: 6",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/accounts/{{source_id}}"
+          }
+        },
+        {
+          "name": "Read final destination balance",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 reports the final balance of 45 paise\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json()).to.deep.equal({",
+                  "        id: pm.collectionVariables.get(\"destination_id\"),",
+                  "        balance: 45",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/accounts/{{destination_id}}"
+          }
+        }
+      ]
+    }
+  ]
+}
