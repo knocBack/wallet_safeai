@@ -1,68 +1,135 @@
-# Wallet
+# Wallet Sandbox
 
-A local wallet API built with Rust, Axum, and SQLite. It creates accounts, reads
-balances, and moves money in integer paise. Deposits and transfers support safe
-retries with idempotency keys.
+[![CI](https://github.com/knocBack/wallet_safeai/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/knocBack/wallet_safeai/actions/workflows/ci.yml)
 
-## Quick start
+Create wallets, move money in paise, and see how safe retries work. The browser
+UI, JSON API, and SQLite database all run locally from one Rust binary.
 
-Install stable Rust and Cargo with [rustup](https://rust-lang.org/tools/install/).
-On macOS or Linux, the [Rust Book installation guide](https://doc.rust-lang.org/book/ch01-01-installation.html)
-uses this command:
+[Get started](#get-started) · [Try your first payment](#your-first-payment) · [Explore the API](#api) · [Run checks](#run-checks)
+
+## Get started
+
+Install [Git](https://git-scm.com/install/) and stable Rust with
+[the official rustup installer](https://rust-lang.org/tools/install/). Rustup
+includes Cargo. Python, Node.js, and Make are optional tools for the checks below.
+
+<details>
+<summary>Rust installation and build tools</summary>
+
+On macOS or Linux, the [Rust Book](https://doc.rust-lang.org/book/ch01-01-installation.html)
+gives this installer command:
 
 ```sh
 curl --proto '=https' --tlsv1.2 https://sh.rustup.rs -sSf | sh
 ```
 
-Open a new terminal after installing. On Windows, use the rustup installer and
-follow its Visual Studio C++ Build Tools prompt. On macOS, run
-`xcode-select --install` if the command line tools are missing. On Linux, use a
-C toolchain such as Ubuntu's `build-essential`.
+On Windows, run the installer from the Rust site and follow any Visual Studio
+C++ Build Tools prompt. On macOS, run `xcode-select --install` if the command
+line tools are missing. On Linux, install a C toolchain such as Ubuntu's
+`build-essential`. SQLite is bundled and compiled during the first build.
+
+Open a new terminal after installation. Run `rustc --version` and
+`cargo --version` to check the installation. This repository selects stable
+Rust, rustfmt, and Clippy through [`rust-toolchain.toml`](rust-toolchain.toml).
+
+</details>
 
 ```sh
-rustc --version
-cargo --version
 git clone https://github.com/knocBack/wallet_safeai.git
 cd wallet_safeai
 cargo run --locked
 ```
 
-The repository selects stable Rust, rustfmt, and Clippy in
-[`rust-toolchain.toml`](rust-toolchain.toml). Open the wallet at
-[http://127.0.0.1:3000](http://127.0.0.1:3000). The server creates `wallet.db` in
-the working directory by default. Set `DATABASE_URL` to use another SQLite file
-or `WALLET_ADDR` to change the listen address.
+Once the terminal prints its listening address, open
+[**Wallet Sandbox**](http://127.0.0.1:3000/). Leave the server running while you
+use the app. The first build downloads and compiles dependencies.
 
-Create two wallets, deposit into one, and transfer to the other. Use **Retry
-same request** to send the last deposit or transfer with its original key and
-see whether the server replayed it. Use **Concurrent burst** to send 20 transfers
-with separate keys and compare the combined balance before and after. The
-in-app **UI guide** walks through these steps.
+| Local page | What you can do |
+| --- | --- |
+| [Wallet](http://127.0.0.1:3000/) | Create accounts, deposit, transfer, and test retries |
+| [Swagger UI](http://127.0.0.1:3000/docs) | Explore requests and execute them against your local server |
+| [OpenAPI JSON](http://127.0.0.1:3000/openapi.json) | Read or download the API spec |
 
-The browser tracks up to eight wallet IDs in local storage and shares the list
-with tabs on the same origin. Balances come from the API every 1.5 seconds.
-Removing a wallet from view removes its ID from this browser's list. The
-account and its money remain in SQLite.
+## Your first payment
 
-On systems with Make, these shortcuts are available:
+1. Click **Create wallet** twice. Both wallets start at 0 paise.
+2. On **Wallet 1**, click **Deposit** and enter `100`.
+3. Click **Transfer** on Wallet 1, select **Wallet 2**, and send `25`. Their
+   balances should now read **75** and **25** paise.
+4. In **Last payment**, click **Retry same request**. Look for
+   `Idempotent-Replayed: true`. The balances stay at 75 and 25.
+5. In **Concurrent burst**, send 1 paise per transfer from Wallet 1 to Wallet 2.
+   All 20 transfers should succeed. The card shows **100 paise before and
+   after**.
+
+The in-app **UI guide** shows these controls. The browser tracks up to eight
+wallet IDs and shares that list across tabs on the same address. Balances
+refresh every 1.5 seconds. **Remove from view** removes an ID from this list.
+The account and balance stay in SQLite.
+
+If the browser blocks local storage, the IDs stay in the current tab. Copy
+any IDs you want to keep before closing or reloading it.
+
+## Run checks
+
+| Check | Command | Extra tools |
+| --- | --- | --- |
+| Start the server | `cargo run --locked` or `make run` | Make is optional |
+| Run formatting, Clippy, and Rust tests | `make test` | Make |
+| Send 20 parallel transfers from the terminal | `make load` | Make, Python 3, and a running server |
+| Run the API collection | `npx --yes newman@6 run postman/wallet.postman_collection.json --bail` | Node.js with npm, and a running server |
+
+Run the load check in a second terminal against a test database. It creates
+two new wallets, funds one with 10 paise, and fires twenty 1-paisa transfers.
+Expect **10 accepted, 10 refused, and 10 paise before and after**.
+
+> [!TIP]
+> Python is only needed for the terminal load check. It uses the standard
+> library and needs no pip packages. If your Python 3 executable is named
+> `python`, run `make load PYTHON=python`. Without Make, run
+> `python3 scripts/load.py`. Without Python, use **Concurrent burst** in the UI.
+
+Use `make load LOAD_URL=http://127.0.0.1:3001` if the server is running on
+port 3001. The [Postman collection](postman/wallet.postman_collection.json) also
+works in the Postman Collection Runner. Run it in order and set its
+`base_url` variable for a different address.
+
+<details>
+<summary>Rust checks without Make</summary>
 
 ```sh
-make run
-make test
-make load
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo test --locked
+cargo test --locked --features fault-injection --test crash checkpoint
 ```
 
-`make load` needs Python 3 and a running server. It creates two test wallets,
-funds one for ten transfers, and sends twenty in parallel. It checks that ten
-succeed, ten are refused, and the total stays at ten paise. Use a test database.
-Set `LOAD_URL` to check a different address.
+</details>
+
+<details>
+<summary>Crash and fault coverage</summary>
+
+On Unix, [the crash suite](tests/crash.rs) runs the wallet binary on a
+temporary SQLite database and kills it with SIGKILL. The checkpoint tests
+enable the test-only `fault-injection` feature.
+
+| Scenario | What the suite verifies |
+| --- | --- |
+| Crash during concurrent transfers | Integrity, audit chains, conservation, acknowledged outcomes, and safe retries of interrupted requests |
+| Kill before or after commit | Uncommitted effects disappear. A committed payment with a lost response replays. |
+| External SQLite writer | The API returns `503` with `Retry-After: 1`. The same key succeeds after the lock is released. |
+| Client disconnects mid-payment | The server can still commit, and the retry replays. |
+| SQLite page limit | `SQLITE_FULL` returns a generic `500` and rolls back the payment. The same key works after the cap is lifted. |
+
+Power loss, OS crashes, and physical disk exhaustion are outside this coverage.
+
+</details>
 
 ## API
 
-Open [interactive API docs](http://127.0.0.1:3000/docs) to try the endpoints on
-a test database. The page uses Swagger UI assets from a CDN. The
-[OpenAPI JSON](http://127.0.0.1:3000/openapi.json) and this endpoint table are
-available without those assets.
+Swagger UI loads its assets from a CDN. The [OpenAPI file](docs/openapi.json)
+and the table below are available offline.
 
 | Method and path | JSON body | Success |
 | --- | --- | --- |
@@ -71,90 +138,42 @@ available without those assets.
 | `POST /accounts/{id}/deposits` | `{"amount":100}` | `200` with `transaction_id`, `account_id`, and `balance` |
 | `POST /transfers` | `{"from":"<source UUID>","to":"<destination UUID>","amount":25}` | `200` with `transaction_id`, `from_balance`, and `to_balance` |
 
-For deposits and transfers, send `Content-Type: application/json` and an
-`Idempotency-Key` of 1 to 255 printable ASCII characters. Amounts must be
-positive integers. Account creation generates a fresh UUIDv4 on every call.
-
-Reusing a payment key with the same request returns the original status and JSON
-body with `Idempotent-Replayed: true`. Replayed balances describe the original
-payment. Use `GET /accounts/{id}` for the latest balance. Business refusals are
-final for a key. After funding an account, use a new key to try a refused payment
-again. If a response fails around commit and the outcome is unclear, resend the
-same request with the same key.
+Deposits and transfers take positive integer paise. Send
+`Content-Type: application/json` and one `Idempotency-Key` with 1 to 255
+printable ASCII characters. Reuse the key and the same request when the result
+is unclear. A replay returns the original status and JSON body with
+`Idempotent-Replayed: true`. Use a fresh key for a new attempt after a business
+refusal. Use the balance endpoint to read current balances after a replay.
 
 Errors have the shape `{"error":{"code":"<code>","message":"..."}}`.
 
 | Status | Codes and behavior |
 | --- | --- |
-| `400` | `invalid_request` for malformed input, missing or unknown JSON fields, or an invalid key |
+| `400` | `invalid_request` for invalid JSON, fields, amounts, UUIDs, or payment keys |
 | `404` | `account_not_found` for an unknown account, or `not_found` for an unknown route |
 | `405` | `method_not_allowed`, with the `Allow` header |
-| `409` | `idempotency_key_conflict` when a key is reused with a different payment request |
+| `409` | `idempotency_key_conflict` when a key belongs to a different payment request |
 | `422` | `insufficient_funds`, `same_account`, or `balance_overflow` |
 | `503` | `busy`, with `Retry-After: 1` |
 | `500` | `internal`, with a generic message and the cause logged on the server |
 
-## Test
+## Local configuration
 
-```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test
-cargo test --features fault-injection --test crash checkpoint
-```
+| Variable | Default | Use |
+| --- | --- | --- |
+| `DATABASE_URL` | `sqlite://wallet.db` | Choose a separate SQLite file for test or demo data |
+| `WALLET_ADDR` | `127.0.0.1:3000` | Change the port if 3000 is already in use |
 
-The test suite checks the domain rules, SQLite transactions, and HTTP contract.
-It includes concurrent duplicate requests, overspending, rollback, randomized
-conservation with audit reconciliation, and reopening the database file.
+The server creates `wallet.db` in the working directory by default. To use
+a separate file on macOS or Linux, run
+`DATABASE_URL=sqlite://demo.db cargo run --locked`. On Windows PowerShell,
+set `$env:DATABASE_URL = 'sqlite://demo.db'` before running
+`cargo run --locked`.
 
-### Crash and fault tests
+The payment engine uses checked integer arithmetic. SQLite takes a write lock
+before checking the idempotency key and commits balances, outcomes, and audit
+rows together. Limits include one SQLite writer, a shared key namespace,
+outcomes that never expire, and no authentication. Keep this demo on loopback.
 
-`tests/crash.rs` starts the real binary on a temporary SQLite file and an ephemeral
-loopback port. On Unix, SIGKILL stops the server without running shutdown code.
-
-| Scenario | What the tests check |
-| --- | --- |
-| Kill during concurrent transfers | Each of three recoveries checks database integrity, audit chains, conservation, and acknowledged payments. Retries resolve interrupted requests. A serial model reproduces the replies and final balances in stored write order. |
-| Kill before `COMMIT` | No payment effects survive. Retrying applies the payment once. |
-| Kill after `COMMIT`, before a reply | The payment survives. Retrying the same key returns the committed outcome. |
-| External SQLite writer | A lock held past the busy timeout returns `503` with `Retry-After: 1`. A retry succeeds after the lock is released. |
-| Disconnect during a payment | The client closes its socket after the server accepts the request. The payment still commits and a retry replays it. |
-| SQLite page limit | `tests/http.rs` verifies `SQLITE_FULL`, a generic `500`, atomic rollback, and a successful retry once the cap is removed. |
-
-The `fault-injection` feature enables the three checkpoint tests. Their child
-processes pause a selected key at an explicit checkpoint. The parent kills the
-child or releases it through stdin. Regular builds omit these hooks.
-
-The tests cover process crashes and SQLite page exhaustion. Power loss, OS
-crashes, and physical disk exhaustion are outside their scope.
-
-Import the [Wallet API Postman collection](postman/wallet.postman_collection.json)
-and run the whole collection in order with the Collection Runner. It creates two
-accounts per run and checks payments, retries, refusals, and final balances.
-Use a test database. The collection writes transactions and audit rows.
-
-With the API running, you can also run the collection from the terminal:
-
-```sh
-npx --yes newman@6 run postman/wallet.postman_collection.json --bail
-```
-
-Set the collection's `base_url` variable if the API is running elsewhere.
-
-## Design and limitations
-
-The engine calculates outcomes and balance changes using checked integer
-arithmetic. SQLite acquires the writer lock before looking up the key and commits
-balances, the outcome, and audit rows together. WAL lets reads proceed during a
-write. SQLite still has a single writer, which bounds write throughput.
-
-This API has no authentication. Anyone who can reach it can submit requests,
-and idempotency keys share one namespace. Stored requests and outcomes have no
-expiry, so the database grows as payments accumulate.
-
-A next improvement is a double-entry ledger. Store paired entries as the source
-of truth and derive balances from them. The current audit rows record balance
-changes alongside the wallet balances.
-
-See the [PRD](docs/PRD.md) for the full transaction lifecycle and guarantees.
+A double-entry ledger could become the source of truth and derive balances
+from paired entries. See the [PRD](docs/PRD.md) for the current guarantees.

@@ -109,7 +109,7 @@ input, select { width: 100%; min-height: 2.45rem; color: var(--ink); border: 1px
 .result details { margin-top: .4rem; }
 .result summary { cursor: pointer; font-size: .875rem; color: var(--muted); }
 .feedback { font-size: .9rem; overflow-wrap: anywhere; }
-#notice { margin-top: .9rem; padding: .65rem .85rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--paper); }
+#notice, #storage-notice { margin-top: .9rem; padding: .65rem .85rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--paper); }
 #retry { margin-top: .75rem; }
 dialog { width: min(25rem, calc(100% - 1.5rem)); max-height: calc(100% - 1.5rem); color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.35rem; box-shadow: 0 1rem 3rem #142f3740; }
 dialog::backdrop { background: #142f3780; }
@@ -158,6 +158,7 @@ dialog form { margin-top: .9rem; }
     </ol>
     <p class="supporting">Wallet IDs are shared across tabs on this address. Removing a wallet from view keeps its account and balance on the server.</p>
   </details>
+  <p id="storage-notice" class="feedback" role="status" hidden></p>
   <p id="notice" class="feedback" role="status" hidden></p>
 
   <div class="workspace">
@@ -261,6 +262,7 @@ byId("guide-link").addEventListener("click", () => { byId("guide").open = true; 
 const balances = new Map();
 const cards = new Map();
 let wallets = [];
+let storageEnabled = true;
 let busy = false;
 let refreshing = false;
 let lastPayment = null;
@@ -284,22 +286,28 @@ function storedWallets() {
 }
 
 function loadWallets() {
+  if (!storageEnabled) return wallets;
   try {
     return storedWallets();
   } catch {
-    feedback(byId("notice"), "Wallet IDs could not be read from browser storage.", "error");
+    keepWalletsInMemory();
     return wallets;
   }
 }
 
+function keepWalletsInMemory() {
+  // Once storage fails, the current tab is the source of truth for its wallet list.
+  storageEnabled = false;
+  feedback(byId("storage-notice"), "Browser storage is unavailable. Wallet IDs stay in this tab until you close or reload it. Copy any IDs you want to keep.", "error");
+}
+
 function saveWallets(next) {
   useWallets(next);
+  if (!storageEnabled) return;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    return true;
   } catch {
-    feedback(byId("notice"), "Wallet IDs could not be saved. They will be lost when this page closes.", "error");
-    return false;
+    keepWalletsInMemory();
   }
 }
 
@@ -325,7 +333,6 @@ function useWallets(next) {
   for (const id of balances.keys()) {
     if (!wallets.includes(id)) balances.delete(id);
   }
-  if (dialogAction && !wallets.includes(dialogAction.id)) byId("payment-dialog").close();
   cards.clear();
   const container = byId("wallets");
   container.replaceChildren();
@@ -349,8 +356,15 @@ function useWallets(next) {
   byId("count").textContent = wallets.length + " / " + MAX_WALLETS;
   fillOptions(byId("burst-from"), wallets);
   chooseBurstDestination();
-  if (dialogAction?.type === "transfer") {
-    fillOptions(byId("dialog-destination"), wallets.filter((id) => id !== dialogAction.id));
+  if (dialogAction) {
+    const { id, type } = dialogAction;
+    if (!wallets.includes(id)) {
+      dialogAction = null;
+      byId("payment-dialog").close();
+    } else {
+      byId("dialog-source").textContent = walletName(id);
+      if (type === "transfer") fillOptions(byId("dialog-destination"), wallets.filter((other) => other !== id));
+    }
   }
   paintBalances();
   updateControls();
@@ -476,7 +490,7 @@ async function runAction(action) {
 
 function editWallets(action) {
   // Serialize edits across tabs where the browser supports Web Locks.
-  return runAction(() => navigator.locks ? navigator.locks.request(STORAGE_KEY, action) : action());
+  return runAction(() => storageEnabled && navigator.locks ? navigator.locks.request(STORAGE_KEY, action) : action());
 }
 
 function parseAmount(value) {
@@ -555,7 +569,8 @@ byId("create").addEventListener("click", () => editWallets(async () => {
     throw new Error("Wallet " + id + " was created, but this browser is already tracking eight wallets.");
   }
   balances.set(id, { amount: reply.data.balance });
-  if (saveWallets([...current, id])) feedback(byId("notice"), walletName(id) + " created.");
+  saveWallets([...current, id]);
+  feedback(byId("notice"), walletName(id) + " created.");
 }));
 
 byId("dialog-cancel").addEventListener("click", () => byId("payment-dialog").close());
@@ -623,7 +638,7 @@ byId("burst").addEventListener("submit", (event) => {
 });
 
 window.addEventListener("storage", (event) => {
-  if (event.storageArea === localStorage && (event.key === STORAGE_KEY || event.key === null)) {
+  if (storageEnabled && event.storageArea === localStorage && (event.key === STORAGE_KEY || event.key === null)) {
     useWallets(loadWallets());
     void refreshBalances();
   }
