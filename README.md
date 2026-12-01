@@ -4,17 +4,65 @@ A local wallet API built with Rust, Axum, and SQLite. It creates accounts, reads
 balances, and moves money in integer paise. Deposits and transfers support safe
 retries with idempotency keys.
 
-## Run locally
+## Quick start
+
+Install stable Rust and Cargo with [rustup](https://rust-lang.org/tools/install/).
+On macOS or Linux, the [Rust Book installation guide](https://doc.rust-lang.org/book/ch01-01-installation.html)
+uses this command:
 
 ```sh
-cargo run
+curl --proto '=https' --tlsv1.2 https://sh.rustup.rs -sSf | sh
 ```
 
-The API listens on `http://127.0.0.1:3000`. It creates `wallet.db` in the working
-directory by default. Set `DATABASE_URL` to use another SQLite file and
-`WALLET_ADDR` to listen on another address.
+Open a new terminal after installing. On Windows, use the rustup installer and
+follow its Visual Studio C++ Build Tools prompt. On macOS, run
+`xcode-select --install` if the command line tools are missing. On Linux, use a
+C toolchain such as Ubuntu's `build-essential`.
+
+```sh
+rustc --version
+cargo --version
+git clone https://github.com/knocBack/wallet_safeai.git
+cd wallet_safeai
+cargo run --locked
+```
+
+The repository selects stable Rust, rustfmt, and Clippy in
+[`rust-toolchain.toml`](rust-toolchain.toml). Open the wallet at
+[http://127.0.0.1:3000](http://127.0.0.1:3000). The server creates `wallet.db` in
+the working directory by default. Set `DATABASE_URL` to use another SQLite file
+or `WALLET_ADDR` to change the listen address.
+
+Create two wallets, deposit into one, and transfer to the other. Use **Retry
+same request** to send the last deposit or transfer with its original key and
+see whether the server replayed it. Use **Concurrent burst** to send 20 transfers
+with separate keys and compare the combined balance before and after. The
+in-app **UI guide** walks through these steps.
+
+The browser tracks up to eight wallet IDs in local storage and shares the list
+with tabs on the same origin. Balances come from the API every 1.5 seconds.
+Removing a wallet from view removes its ID from this browser's list. The
+account and its money remain in SQLite.
+
+On systems with Make, these shortcuts are available:
+
+```sh
+make run
+make test
+make load
+```
+
+`make load` needs Python 3 and a running server. It creates two test wallets,
+funds one for ten transfers, and sends twenty in parallel. It checks that ten
+succeed, ten are refused, and the total stays at ten paise. Use a test database.
+Set `LOAD_URL` to check a different address.
 
 ## API
+
+Open [interactive API docs](http://127.0.0.1:3000/docs) to try the endpoints on
+a test database. The page uses Swagger UI assets from a CDN. The
+[OpenAPI JSON](http://127.0.0.1:3000/openapi.json) and this endpoint table are
+available without those assets.
 
 | Method and path | JSON body | Success |
 | --- | --- | --- |

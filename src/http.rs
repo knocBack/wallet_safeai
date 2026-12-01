@@ -3,7 +3,7 @@
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,9 @@ const IDEMPOTENT_REPLAYED: &str = "idempotent-replayed";
 /// Builds the wallet router with the SQLite pool as shared state.
 pub fn app(pool: SqlitePool) -> Router {
     Router::new()
+        .route("/", get(index))
+        .route("/docs", get(api_docs))
+        .route("/openapi.json", get(openapi))
         .route("/accounts", post(create_account))
         .route("/accounts/{id}", get(get_account))
         .route("/accounts/{id}/deposits", post(deposit))
@@ -29,6 +32,21 @@ pub fn app(pool: SqlitePool) -> Router {
         .fallback(|| async { ApiError::RouteNotFound })
         .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed })
         .with_state(pool)
+}
+
+async fn index() -> Html<&'static str> {
+    Html(include_str!("../static/index.html"))
+}
+
+async fn api_docs() -> Html<&'static str> {
+    Html(include_str!("../docs/api.html"))
+}
+
+async fn openapi() -> ([(axum::http::HeaderName, &'static str); 1], &'static str) {
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        include_str!("../docs/openapi.json"),
+    )
 }
 
 #[derive(Deserialize)]

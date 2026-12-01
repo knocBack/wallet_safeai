@@ -1,0 +1,562 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Wallet API",
+    "version": "0.1.0",
+    "description": "The local Wallet Sandbox API. Amounts and balances are integer paise. To try a payment, create two wallets and use the IDs returned by the server. Send the same payment with the same key to see a replay. Use a test database."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "This wallet server"
+    }
+  ],
+  "paths": {
+    "/accounts": {
+      "post": {
+        "operationId": "createAccount",
+        "summary": "Create a wallet",
+        "tags": [
+          "Wallet"
+        ],
+        "responses": {
+          "201": {
+            "description": "A new UUIDv4 account with a zero balance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                },
+                "example": {
+                  "id": "550e8400-e29b-41d4-a716-446655440000",
+                  "balance": 0
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    },
+    "/accounts/{id}": {
+      "get": {
+        "operationId": "getAccount",
+        "summary": "Read the current balance",
+        "tags": [
+          "Wallet"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The current account balance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                },
+                "example": {
+                  "id": "550e8400-e29b-41d4-a716-446655440000",
+                  "balance": 25
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/AccountNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    },
+    "/accounts/{id}/deposits": {
+      "post": {
+        "operationId": "deposit",
+        "summary": "Deposit into a wallet",
+        "tags": [
+          "Wallet"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DepositRequest"
+              },
+              "example": {
+                "amount": 100
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The original deposit result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deposit"
+                },
+                "example": {
+                  "transaction_id": "8b2c335c-3e09-42e6-9628-46c0b91047bb",
+                  "account_id": "550e8400-e29b-41d4-a716-446655440000",
+                  "balance": 100
+                }
+              }
+            },
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/Idempotent-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/PaymentAccountNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/PaymentRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    },
+    "/transfers": {
+      "post": {
+        "operationId": "transfer",
+        "summary": "Transfer between two wallets",
+        "tags": [
+          "Wallet"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferRequest"
+              },
+              "example": {
+                "from": "550e8400-e29b-41d4-a716-446655440000",
+                "to": "550e8400-e29b-41d4-a716-446655440001",
+                "amount": 25
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The original transfer result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transfer"
+                },
+                "example": {
+                  "transaction_id": "8b2c335c-3e09-42e6-9628-46c0b91047bb",
+                  "from_balance": 75,
+                  "to_balance": 25
+                }
+              }
+            },
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/Idempotent-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/PaymentAccountNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/PaymentRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "AccountId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "example": "550e8400-e29b-41d4-a716-446655440000"
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Use a fresh key for a new payment. Resend the same request and key to replay the original status and body, including refusals.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "pattern": "^[ -~]+$"
+        }
+      }
+    },
+    "headers": {
+      "Idempotent-Replayed": {
+        "description": "Present only when replaying a stored payment outcome.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "true"
+          ]
+        }
+      },
+      "Retry-After": {
+        "description": "Wait this many seconds before retrying the same request.",
+        "schema": {
+          "type": "integer",
+          "enum": [
+            1
+          ]
+        }
+      }
+    },
+    "schemas": {
+      "Account": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "balance"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "balance": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Balance in paise."
+          }
+        }
+      },
+      "DepositRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "Positive amount in paise that fits in a signed 64-bit integer."
+          }
+        }
+      },
+      "TransferRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "from",
+          "to",
+          "amount"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "to": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "Positive amount in paise that fits in a signed 64-bit integer."
+          }
+        }
+      },
+      "Deposit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "transaction_id",
+          "account_id",
+          "balance"
+        ],
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "balance": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Balance in paise."
+          }
+        }
+      },
+      "Transfer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "transaction_id",
+          "from_balance",
+          "to_balance"
+        ],
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "from_balance": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Balance in paise."
+          },
+          "to_balance": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Balance in paise."
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "InvalidRequest": {
+        "description": "Malformed JSON, missing or unknown fields, an invalid UUID or amount, or a missing or invalid payment key.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "invalid_request",
+                "message": "expected a JSON body with valid fields"
+              }
+            }
+          }
+        }
+      },
+      "AccountNotFound": {
+        "description": "The account is missing.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "account_not_found",
+                "message": "account 550e8400-e29b-41d4-a716-446655440000 not found"
+              }
+            }
+          }
+        }
+      },
+      "PaymentAccountNotFound": {
+        "description": "A payment account is missing. The refusal is stored for this key.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "account_not_found",
+                "message": "account 550e8400-e29b-41d4-a716-446655440000 not found"
+              }
+            }
+          }
+        },
+        "headers": {
+          "Idempotent-Replayed": {
+            "$ref": "#/components/headers/Idempotent-Replayed"
+          }
+        }
+      },
+      "IdempotencyConflict": {
+        "description": "The key already belongs to a different payment request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "idempotency_key_conflict",
+                "message": "idempotency key is already used for a different request"
+              }
+            }
+          }
+        }
+      },
+      "PaymentRefused": {
+        "description": "The business refusal is final for this key.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "insufficient_funds": {
+                "value": {
+                  "error": {
+                    "code": "insufficient_funds",
+                    "message": "insufficient funds"
+                  }
+                }
+              },
+              "same_account": {
+                "value": {
+                  "error": {
+                    "code": "same_account",
+                    "message": "source and destination must be different accounts"
+                  }
+                }
+              },
+              "balance_overflow": {
+                "value": {
+                  "error": {
+                    "code": "balance_overflow",
+                    "message": "balance overflow"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "Idempotent-Replayed": {
+            "$ref": "#/components/headers/Idempotent-Replayed"
+          }
+        }
+      },
+      "Internal": {
+        "description": "Internal error. If the outcome is uncertain, retry a payment with its original key.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "internal",
+                "message": "internal error"
+              }
+            }
+          }
+        }
+      },
+      "Busy": {
+        "description": "SQLite is busy or the connection pool is exhausted.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "busy",
+                "message": "database is busy"
+              }
+            }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/Retry-After"
+          }
+        }
+      }
+    }
+  }
+}

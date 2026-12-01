@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wallet API docs</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui.css"
+        integrity="sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc" crossorigin="anonymous">
+  <script defer src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui-bundle.js"
+          integrity="sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+" crossorigin="anonymous"></script>
+  <style>
+    body { margin: 0; background: #eef3f5; color: #13282b; font: 1rem/1.5 system-ui, sans-serif; }
+    header { border-bottom: 1px solid #d3e0e3; background: #fff; }
+    nav, main { max-width: 76rem; margin-inline: auto; padding: 0 1rem; }
+    nav { display: flex; flex-wrap: wrap; gap: 1rem; padding-block: 1rem; }
+    a { color: #064f40; text-underline-offset: .18em; }
+    .swagger-ui .wrapper { max-width: none; }
+    .fallback { margin: 2rem 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <nav aria-label="API documentation">
+      <a href="/">Wallet Sandbox</a>
+      <a href="/openapi.json" download="wallet-openapi.json">Download OpenAPI JSON</a>
+    </nav>
+  </header>
+  <main>
+    <p id="docs-fallback" class="fallback" hidden>Swagger UI could not load. View the <a href="/openapi.json">OpenAPI JSON</a> for endpoints and examples.</p>
+    <noscript><p class="fallback">Enable JavaScript for interactive docs, or view the <a href="/openapi.json">OpenAPI JSON</a>.</p></noscript>
+    <div id="swagger-ui"></div>
+  </main>
+  <script>
+    window.addEventListener("DOMContentLoaded", () => {
+      if (typeof SwaggerUIBundle !== "function") {
+        document.getElementById("docs-fallback").hidden = false;
+        return;
+      }
+      SwaggerUIBundle({
+        url: "/openapi.json",
+        dom_id: "#swagger-ui",
+        validatorUrl: null,
+        docExpansion: "list",
+      });
+    });
+  </script>
+</body>
+</html>
