@@ -336,7 +336,7 @@ function useWallets(next) {
     for (const button of card.querySelectorAll("button")) {
       button.addEventListener("click", () => {
         if (button.dataset.action === "remove") {
-          saveWallets(loadWallets().filter((other) => other !== id));
+          void editWallets(() => saveWallets(loadWallets().filter((other) => other !== id)));
         } else {
           openPayment(id, button.dataset.action);
         }
@@ -474,6 +474,11 @@ async function runAction(action) {
   }
 }
 
+function editWallets(action) {
+  // Serialize edits across tabs where the browser supports Web Locks.
+  return runAction(() => navigator.locks ? navigator.locks.request(STORAGE_KEY, action) : action());
+}
+
 function parseAmount(value) {
   if (!/^[0-9]{1,19}$/.test(value)) throw new Error("Enter a positive whole number of paise.");
   const amount = BigInt(value);
@@ -534,9 +539,10 @@ async function sendPayment(payment) {
   }
 }
 
-byId("create").addEventListener("click", () => runAction(async () => {
-  if (loadWallets().length >= MAX_WALLETS) {
-    useWallets(loadWallets());
+byId("create").addEventListener("click", () => editWallets(async () => {
+  const tracked = loadWallets();
+  if (tracked.length >= MAX_WALLETS) {
+    useWallets(tracked);
     throw new Error("This browser is already tracking eight wallets.");
   }
   const reply = await api("/accounts", { method: "POST" });
