@@ -1,14 +1,18 @@
+//! Validated types for wallet balances, requests, and transaction decisions.
+
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+/// A wallet identifier stored as a UUID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct AccountId(Uuid);
 
 impl AccountId {
+    /// Parses a UUID and rejects malformed IDs.
     pub fn parse(value: &str) -> Result<Self, ParseError> {
         Uuid::parse_str(value)
             .map(Self)
@@ -36,10 +40,12 @@ impl From<AccountId> for String {
     }
 }
 
+/// A strictly positive amount in paise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Amount(i64);
 
 impl Amount {
+    /// Rejects zero and negative amounts.
     pub fn new(paise: i64) -> Result<Self, ParseError> {
         if paise <= 0 {
             return Err(ParseError::NonPositiveAmount);
@@ -52,11 +58,13 @@ impl Amount {
     }
 }
 
+/// A nonnegative balance in paise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "i64", into = "i64")]
 pub struct Balance(i64);
 
 impl Balance {
+    /// Accepts zero and rejects negative balances.
     pub fn new(paise: i64) -> Result<Self, ParseError> {
         if paise < 0 {
             return Err(ParseError::NegativeBalance);
@@ -83,10 +91,12 @@ impl From<Balance> for i64 {
     }
 }
 
+/// A case-sensitive key in the shared namespace for deposits and transfers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdempotencyKey(String);
 
 impl IdempotencyKey {
+    /// Accepts 1 to 255 printable ASCII bytes and preserves them as supplied.
     pub fn parse(value: &str) -> Result<Self, ParseError> {
         if !(1..=255).contains(&value.len())
             || !value.bytes().all(|byte| (b' '..=b'~').contains(&byte))
@@ -101,6 +111,7 @@ impl IdempotencyKey {
     }
 }
 
+/// An invalid input to a domain constructor.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ParseError {
     #[error("account ID must be a UUID")]
@@ -113,20 +124,24 @@ pub enum ParseError {
     InvalidIdempotencyKey,
 }
 
+/// The caller-supplied ID for a transaction decision.
 pub type TransactionId = Uuid;
 
+/// A wallet's identity and current balance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Wallet {
     pub id: AccountId,
     pub balance: Balance,
 }
 
+/// A credit to one wallet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Deposit {
     pub account_id: AccountId,
     pub amount: Amount,
 }
 
+/// A debit from one wallet and an equal credit to another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Transfer {
     pub from: AccountId,
@@ -134,6 +149,7 @@ pub struct Transfer {
     pub amount: Amount,
 }
 
+/// A business rule prevented the operation from moving money.
 #[derive(Debug, Error, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Refusal {
@@ -147,6 +163,7 @@ pub enum Refusal {
     BalanceOverflow,
 }
 
+/// A result stored for replay, with success balances from the original operation.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
@@ -163,19 +180,23 @@ pub enum Outcome {
     Refused(Refusal),
 }
 
+/// One wallet update and its corresponding audit entry.
 #[derive(Debug, PartialEq, Eq)]
 pub struct BalanceChange {
     pub account_id: AccountId,
+    /// Positive for a credit and negative for a debit, in paise.
     pub delta: i64,
     pub before: Balance,
     pub after: Balance,
 }
 
+/// Balance changes to apply atomically. A refusal leaves this empty.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Effects {
     pub balance_changes: Vec<BalanceChange>,
 }
 
+/// The engine's outcome and the changes needed to apply it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Decision {
     pub outcome: Outcome,

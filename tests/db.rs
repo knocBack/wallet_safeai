@@ -1,3 +1,5 @@
+//! SQLite integration tests for persistence, retries, and concurrent writes.
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,6 +14,7 @@ use wallet::domain::{
 };
 
 async fn database() -> (TempDir, SqlitePool) {
+    // Keep one file per test so every pooled connection sees the same database.
     let dir = tempfile::tempdir().unwrap();
     let pool = db::connect(&db_url(&dir)).await.unwrap();
     (dir, pool)
@@ -92,7 +95,7 @@ async fn connect_applies_required_settings_on_pooled_connections() {
     assert_eq!(pool.options().get_max_connections(), 8);
     assert_eq!(pool.options().get_acquire_timeout(), Duration::from_secs(5));
 
-    // Hold both checkouts so the per-connection settings are checked on distinct connections.
+    // Hold both checkouts to verify settings on distinct connections.
     let first = pool.acquire().await.unwrap();
     let second = pool.acquire().await.unwrap();
     for mut connection in [first, second] {
@@ -166,6 +169,7 @@ async fn deposit_replay_returns_the_original_balance_and_has_no_effect() {
     assert_eq!(account_id, wallet.id);
     assert_eq!(original_balance.paise(), 30);
 
+    // The replay must return the original balance after this deposit.
     fund(&pool, wallet.id, 10, "second").await;
     let replay = db::deposit(&pool, key("first"), request).await.unwrap();
     assert!(replay.replayed);
@@ -417,7 +421,7 @@ async fn ignored_wallet_update_rolls_back_the_other_balance_change() {
     let to = db::create_account(&pool).await.unwrap().id;
     fund(&pool, from, 40, "funding").await;
 
-    // Let the debit execute, then make the credit update affect zero rows.
+    // Allow the debit and suppress the credit to test rollback after a partial update.
     sqlx::query(
         "CREATE TRIGGER ignore_wallet_credit BEFORE UPDATE ON wallets
          WHEN NEW.balance > OLD.balance BEGIN SELECT RAISE(IGNORE); END",
@@ -453,7 +457,7 @@ async fn cancelling_the_caller_does_not_discard_the_pending_deposit() {
         tokio::pin!(operation);
         tokio::select! {
             biased;
-            // Poll the request before dropping it, with the write lock still held.
+            // Poll once to spawn the deposit before dropping the caller.
             result = &mut operation => panic!("deposit finished while another writer held the lock: {result:?}"),
             _ = std::future::ready(()) => {}
         }
@@ -476,7 +480,7 @@ async fn cancelling_the_caller_does_not_discard_the_pending_deposit() {
 async fn writer_contention_and_pool_exhaustion_map_to_busy() {
     let (dir, pool) = database().await;
     let account_id = db::create_account(&pool).await.unwrap().id;
-    // Use short timeouts on this secondary pool to exercise both error paths quickly.
+    // Use short timeouts to test lock contention and pool exhaustion.
     let options = db_url(&dir)
         .parse::<SqliteConnectOptions>()
         .unwrap()
@@ -552,7 +556,7 @@ async fn concurrent_duplicate_transfers_apply_exactly_once() {
     let (_dir, pool) = database().await;
     let from = db::create_account(&pool).await.unwrap().id;
     let to = db::create_account(&pool).await.unwrap().id;
-    // A second application could succeed, so it would be visible in both balances.
+    // Fund enough for two transfers so a duplicate debit would change both balances.
     fund(&pool, from, 40, "funding").await;
     let request = transfer_request(from, to, 15);
     let start = Arc::new(Barrier::new(TASKS));
@@ -608,6 +612,7 @@ async fn concurrent_overspend_only_commits_funded_transfers() {
     assert_eq!(successes, 3);
     assert_eq!(balance(&pool, from).await, 10);
     assert_eq!(balance(&pool, to).await, 90);
+    // The deposit and three successes create audit rows. All refusals are stored.
     assert_eq!(row_counts(&pool).await, (13, 7));
 }
 
@@ -622,7 +627,7 @@ async fn concurrent_transfers_in_both_directions_conserve_money() {
     let mut tasks = JoinSet::new();
     for index in 0..TASKS {
         let (pool, start) = (pool.clone(), Arc::clone(&start));
-        // Four B-to-A requests cannot fund all eight A-to-B requests.
+        // The initial balance and four reverse transfers can fund at most six forward transfers.
         let request = if index % 3 == 0 {
             transfer_request(b, a, 5)
         } else {

@@ -1,8 +1,11 @@
+//! Computes transaction decisions from wallet snapshots without I/O.
+
 use crate::domain::{
     Balance, BalanceChange, Decision, Deposit, Effects, Outcome, Refusal, TransactionId, Transfer,
     Wallet,
 };
 
+/// Computes a credit and its audit data. A missing wallet or overflow yields a refusal.
 #[must_use]
 pub fn deposit(
     wallet: Option<&Wallet>,
@@ -32,6 +35,10 @@ pub fn deposit(
     }
 }
 
+/// Computes both sides of a transfer and their audit data.
+///
+/// Refusal order is same account, missing source, missing destination, credit overflow,
+/// then insufficient funds.
 #[must_use]
 pub fn transfer(
     from: Option<&Wallet>,
@@ -234,6 +241,7 @@ mod tests {
             ..request
         };
 
+        // Both wallets are absent, so either rule could reject the self-transfer.
         assert_refused(
             transfer(None, None, &same_account, TRANSACTION_ID),
             Refusal::SameAccount,
@@ -263,6 +271,7 @@ mod tests {
             amount: Amount::new(6).unwrap(),
         };
 
+        // The source is short in both cases. Only the full destination can overflow.
         assert_refused(
             transfer(Some(&from), Some(&full), &request, TRANSACTION_ID),
             Refusal::BalanceOverflow,

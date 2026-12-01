@@ -1,3 +1,5 @@
+//! Stores wallet decisions and coordinates idempotent writes in SQLite.
+
 use std::error::Error;
 use std::time::Duration;
 
@@ -37,6 +39,7 @@ const SCHEMA: [&str; 3] = [
     ) STRICT",
 ];
 
+/// An operation could not return an outcome. Business refusals are stored separately.
 #[derive(Debug, Error)]
 pub enum AppError {
     #[error("idempotency key is already used for a different request")]
@@ -70,12 +73,15 @@ impl From<sqlx::Error> for AppError {
     }
 }
 
+/// The stored or newly committed outcome of a deposit or transfer.
 #[derive(Debug, PartialEq, Eq)]
 pub struct OperationResult {
     pub outcome: Outcome,
+    /// True when the idempotency key matched an existing request.
     pub replayed: bool,
 }
 
+// The operation tag and request field order are part of the stored comparison format.
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Operation {
@@ -83,6 +89,11 @@ enum Operation {
     Transfer(Transfer),
 }
 
+/// Opens a SQLite pool and creates any missing tables.
+///
+/// # Errors
+///
+/// Returns an error if the URL is invalid or the database cannot be opened or initialized.
 pub async fn connect(url: &str) -> Result<SqlitePool, AppError> {
     let options = url
         .parse::<SqliteConnectOptions>()?
@@ -105,6 +116,7 @@ pub async fn connect(url: &str) -> Result<SqlitePool, AppError> {
     Ok(pool)
 }
 
+/// Creates an empty wallet with a fresh UUIDv4.
 pub async fn create_account(pool: &SqlitePool) -> Result<Wallet, AppError> {
     let id = AccountId::parse(&Uuid::new_v4().to_string()).map_err(AppError::internal)?;
     let balance = Balance::new(0).map_err(AppError::internal)?;
@@ -116,6 +128,7 @@ pub async fn create_account(pool: &SqlitePool) -> Result<Wallet, AppError> {
     Ok(Wallet { id, balance })
 }
 
+/// Reads the current balance. Returns `None` when the account is missing.
 pub async fn get_account(pool: &SqlitePool, id: AccountId) -> Result<Option<Wallet>, AppError> {
     load_wallet(&mut *pool.acquire().await?, id).await
 }
@@ -135,6 +148,11 @@ async fn load_wallet(
     .transpose()
 }
 
+/// Commits a deposit decision or replays the original outcome for the same request.
+///
+/// # Errors
+///
+/// Returns an error on key conflict, database contention, or internal failure.
 pub async fn deposit(
     pool: &SqlitePool,
     key: IdempotencyKey,
@@ -143,6 +161,11 @@ pub async fn deposit(
     execute(pool, key, Operation::Deposit(request)).await
 }
 
+/// Commits a transfer decision or replays the original outcome, including both balances.
+///
+/// # Errors
+///
+/// Uses the same error rules as [`deposit`].
 pub async fn transfer(
     pool: &SqlitePool,
     key: IdempotencyKey,
@@ -156,7 +179,7 @@ async fn execute(
     key: IdempotencyKey,
     operation: Operation,
 ) -> Result<OperationResult, AppError> {
-    // Dropping the caller's future detaches the task, leaving it to commit or roll back.
+    // Dropping the caller's future detaches the task so it can finish.
     let pool = pool.clone();
     tokio::spawn(async move { transact(&pool, key, operation).await })
         .await
@@ -169,6 +192,7 @@ async fn transact(
     operation: Operation,
 ) -> Result<OperationResult, AppError> {
     let request_json = serde_json::to_string(&operation).map_err(AppError::internal)?;
+    // Lock writes before looking up the key so concurrent requests cannot both claim it.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
 
     let stored = sqlx::query_as::<_, (String, String)>(
@@ -215,6 +239,7 @@ async fn transact(
         }
     }
 
+    // Store refusals too. The transaction row must exist before its audit rows.
     let transaction_id = id.to_string();
     let outcome_json = serde_json::to_string(&decision.outcome).map_err(AppError::internal)?;
     sqlx::query(
