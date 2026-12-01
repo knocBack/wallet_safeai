@@ -156,7 +156,7 @@ dialog form { margin-top: .9rem; }
       <li>Use <strong>Retry same request</strong> in Last payment. A replay keeps the original result and shows <code>Idempotent-Replayed: true</code>.</li>
       <li>Try <strong>Concurrent burst</strong> to send 20 transfers and compare the combined balance.</li>
     </ol>
-    <p class="supporting">Wallet IDs are shared across tabs on this address. Removing a wallet from view keeps its account and balance on the server.</p>
+    <p class="supporting">Match the ID prefix in Last payment to the one on its wallet card. Wallet IDs are shared across tabs on this address. Removing a wallet from view keeps its account and balance on the server.</p>
   </details>
   <p id="storage-notice" class="feedback" role="status" hidden></p>
   <p id="notice" class="feedback" role="status" hidden></p>
@@ -311,9 +311,12 @@ function saveWallets(next) {
   }
 }
 
+function walletIdPrefix(id) {
+  return id.slice(0, 8);
+}
+
 function walletName(id) {
-  const index = wallets.indexOf(id);
-  return index < 0 ? id : "Wallet " + (index + 1);
+  return "Wallet " + (wallets.indexOf(id) + 1) + " (" + walletIdPrefix(id) + ")";
 }
 
 function fillOptions(select, ids) {
@@ -591,9 +594,19 @@ byId("payment-form").addEventListener("submit", (event) => {
     feedback(byId("dialog-error"), error.message, "error");
     return;
   }
+  const value = formatPaise(amount) + " paise";
+  const source = "wallet " + walletIdPrefix(from);
   const payment = type === "transfer"
-    ? { path: "/transfers", body: transferBody(from, to, amount), label: "Transfer " + formatPaise(amount) + " paise from " + walletName(from) + " to " + walletName(to) }
-    : { path: "/accounts/" + encodeURIComponent(from) + "/deposits", body: '{"amount":' + amount + '}', label: "Deposit " + formatPaise(amount) + " paise into " + walletName(from) };
+    ? {
+        path: "/transfers",
+        body: transferBody(from, to, amount),
+        label: "Transfer " + value + " from " + source + " to wallet " + walletIdPrefix(to),
+      }
+    : {
+        path: "/accounts/" + encodeURIComponent(from) + "/deposits",
+        body: '{"amount":' + amount + '}',
+        label: "Deposit " + value + " into " + source,
+      };
   payment.key = requestKey();
   lastPayment = payment;
   byId("payment-dialog").close();

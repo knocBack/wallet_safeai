@@ -64,10 +64,12 @@ use the app. The first build downloads and compiles dependencies.
 
 ![Wallet Sandbox showing balances of 55 and 45 paise, a replayed payment, and 20 successful transfers](docs/wallet-preview.png)
 
-The in-app **UI guide** shows these controls. The browser tracks up to eight
-wallet IDs and shares that list across tabs on the same address. Balances
-refresh every 1.5 seconds. **Remove from view** removes an ID from this list.
-The account and balance stay in SQLite.
+The in-app **UI guide** shows these controls. Wallet labels include the first
+eight characters of their ID. Match that prefix with **Last payment** even
+when wallets are renumbered. The browser tracks up to eight wallet IDs and
+shares that list across tabs on the same address. Balances refresh every 1.5
+seconds. **Remove from view** takes an ID off this list. The account and
+balance stay in SQLite.
 
 If browser storage is unavailable or full, the IDs stay in the current tab.
 Copy any IDs you want to keep before closing or reloading it.
@@ -94,7 +96,9 @@ Expect **10 accepted, 10 refused, and 10 paise before and after**.
 Use `make load LOAD_URL=http://127.0.0.1:3001` if the server is running on
 port 3001. The [Postman collection](postman/wallet.postman_collection.json) also
 works in the Postman Collection Runner. Run it in order and set its
-`base_url` variable for a different address.
+`base_url` variable for a different address. It checks the browser pages and
+OpenAPI spec, payment replay and refusals, and balance conservation after 20
+parallel transfers.
 
 <details>
 <summary>Rust checks without Make</summary>
@@ -130,8 +134,10 @@ Power loss, OS crashes, and physical disk exhaustion are outside this coverage.
 
 ## API
 
-Swagger UI loads its assets from a CDN. The [OpenAPI file](docs/openapi.json)
-and the table below are available offline.
+Swagger's **Try it out** sends live requests to the running server. Start it
+with a separate test database before trying write requests. Swagger UI loads
+its assets from a CDN. The [OpenAPI file](docs/openapi.json) and the table below
+are available offline.
 
 | Method and path | JSON body | Success |
 | --- | --- | --- |
