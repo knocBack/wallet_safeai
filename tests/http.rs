@@ -232,6 +232,20 @@ async fn missing_account_is_replayed_only_for_writes() {
     app.deposit(UNKNOWN, 5, "missing")
         .await
         .assert_replay_of(&original);
+
+    let known = app.create_account().await;
+    assert_eq!(app.deposit(&known, 10, "fund").await.status, StatusCode::OK);
+    for (from, to, key) in [
+        (known.as_str(), UNKNOWN, "missing-destination"),
+        (UNKNOWN, known.as_str(), "missing-source"),
+    ] {
+        let original = app.transfer(from, to, 5, key).await;
+        original.assert_error(StatusCode::NOT_FOUND, "account_not_found");
+        app.transfer(from, to, 5, key)
+            .await
+            .assert_replay_of(&original);
+    }
+    assert_eq!(app.balance(&known).await, 10);
 }
 
 #[tokio::test]
@@ -249,30 +263,54 @@ async fn different_request_with_same_key_returns_conflict() {
     assert_eq!((app.balance(&from).await, app.balance(&to).await), (40, 0));
 }
 
+async fn assert_invalid_payment_body(app: &TestApp, path: &str, key: &str, body: String) {
+    let request = Request::post(path)
+        .header(KEY, key)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .unwrap();
+    send(&app.router, request)
+        .await
+        .assert_error(StatusCode::BAD_REQUEST, "invalid_request");
+}
+
 #[tokio::test]
 async fn invalid_paths_and_payment_bodies_use_the_400_envelope() {
     let app = TestApp::new().await;
-    let id = app.create_account().await;
-    let path = format!("/accounts/{id}/deposits");
-    for body in [
-        "{",
-        r#"{"amount":1.5}"#,
-        r#"{"amount":"1"}"#,
-        r#"{"amount":9223372036854775808}"#,
-        r#"{"amount":0}"#,
-        r#"{"amount":-1}"#,
+    let from = app.create_account().await;
+    let to = app.create_account().await;
+    let deposit_path = format!("/accounts/{from}/deposits");
+    let transfer_fields = format!(r#""from":"{from}","to":"{to}","#);
+    let deposit_key = "validation-deposit";
+    let transfer_key = "validation-transfer";
+    for (path, key, account_fields) in [
+        (deposit_path.as_str(), deposit_key, ""),
+        ("/transfers", transfer_key, transfer_fields.as_str()),
     ] {
-        let request = Request::post(&path)
-            .header(KEY, "validation")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(body))
-            .unwrap();
-        send(&app.router, request)
-            .await
-            .assert_error(StatusCode::BAD_REQUEST, "invalid_request");
+        for body in ["{", "{}"] {
+            assert_invalid_payment_body(&app, path, key, body.to_owned()).await;
+        }
+        for amount in ["1.5", r#""1""#, "9223372036854775808", "0", "-1"] {
+            let body = format!(r#"{{{account_fields}"amount":{amount}}}"#);
+            assert_invalid_payment_body(&app, path, key, body).await;
+        }
+        // Supply valid required fields so a 400 can only come from the extra field.
+        for extra in [r#""currency":"USD""#, r#""amont":5"#] {
+            let body = format!(r#"{{{account_fields}"amount":1,{extra}}}"#);
+            assert_invalid_payment_body(&app, path, key, body).await;
+        }
     }
-    let no_content_type = Request::post(&path)
-        .header(KEY, "validation")
+    app.request(
+        Method::POST,
+        "/transfers",
+        Some(json!({"from": from, "to": to})),
+        Some(transfer_key),
+    )
+    .await
+    .assert_error(StatusCode::BAD_REQUEST, "invalid_request");
+
+    let no_content_type = Request::post(&deposit_path)
+        .header(KEY, deposit_key)
         .body(Body::from(r#"{"amount":1}"#))
         .unwrap();
     send(&app.router, no_content_type)
@@ -288,20 +326,24 @@ async fn invalid_paths_and_payment_bodies_use_the_400_envelope() {
             Method::POST,
             &format!("{path}/deposits"),
             Some(json!({"amount": 1})),
-            Some("validation"),
+            Some(deposit_key),
         )
         .await
         .assert_error(StatusCode::BAD_REQUEST, "invalid_request");
     }
-    for (from, to) in [("bad-uuid", id.as_str()), (id.as_str(), "bad-uuid")] {
-        app.transfer(from, to, 1, "validation")
+    for (source, destination) in [("bad-uuid", to.as_str()), (from.as_str(), "bad-uuid")] {
+        app.transfer(source, destination, 1, transfer_key)
             .await
             .assert_error(StatusCode::BAD_REQUEST, "invalid_request");
     }
-    assert_eq!(app.balance(&id).await, 0);
-    let corrected = app.deposit(&id, 1, "validation").await;
+    assert_eq!((app.balance(&from).await, app.balance(&to).await), (0, 0));
+    let corrected = app.deposit(&from, 1, deposit_key).await;
     assert_eq!(corrected.status, StatusCode::OK);
     assert!(!corrected.headers.contains_key(REPLAYED));
+    let corrected = app.transfer(&from, &to, 1, transfer_key).await;
+    assert_eq!(corrected.status, StatusCode::OK);
+    assert!(!corrected.headers.contains_key(REPLAYED));
+    assert_eq!((app.balance(&from).await, app.balance(&to).await), (0, 1));
 }
 
 #[tokio::test]

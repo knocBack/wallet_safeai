@@ -32,11 +32,13 @@ pub fn app(pool: SqlitePool) -> Router {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DepositBody {
     amount: i64,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TransferBody {
     from: String,
     to: String,
@@ -230,7 +232,8 @@ impl IntoResponse for ApiError {
                 (StatusCode::CONFLICT, "idempotency_key_conflict")
             }
             Self::Database(AppError::Busy) => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
-            Self::Database(AppError::Internal(_)) => {
+            Self::Database(AppError::Internal(source)) => {
+                eprintln!("internal error: {source:?}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal")
             }
             Self::RouteNotFound => (StatusCode::NOT_FOUND, "not_found"),
