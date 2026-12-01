@@ -1,0 +1,14 @@
+reviews:
+  auto_approvals:
+    enabled: true
+  path_filters:
+    - "!Cargo.lock"
+  path_instructions:
+    - path: src/engine.rs
+      instructions: |
+        Check money invariants, checked arithmetic, deterministic refusal ordering,
+        conservation, and that refusals produce no effects or partial updates.
+    - path: src/db.rs
+      instructions: |
+        Check transaction atomicity, rollback, money invariants, and idempotency,
+        including lookup after BEGIN IMMEDIATE, concurrent retries, and replay.
