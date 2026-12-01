@@ -38,7 +38,7 @@ domain.rs→ AccountId, Amount, Balance, IdempotencyKey, Refusal, Outcome, Effec
 
 - **Engine:** pure and sync. It receives the wallets as `Option<Wallet>`, so every refusal comes from the engine. It also receives `transaction_id` as input (generated in `db.rs`), which keeps it deterministic.
 - **Effects** are data: the new balance for each wallet, plus audit rows (`delta`, `before`, `after`). Refusals have no effects.
-- **Rule order for transfers:** same account → not found → overflow on credit → insufficient funds. Check everything, then compute both new balances, and only then emit effects. Nothing is partially applied.
+- **Rule order for transfers:** same account → not found (check `from` before `to`) → overflow on credit → insufficient funds. Check everything, then compute both new balances, and only then emit effects. Nothing is partially applied.
 
 ## 3. Schema (`STRICT` tables, created at startup with `IF NOT EXISTS`)
 
@@ -68,7 +68,7 @@ audit(id INTEGER PK, transaction_id TEXT NOT NULL REFERENCES transactions(id),
    - different `request` → 409
    - in both cases, roll back and return
 4. Load the wallets → call the engine → get a `Decision`.
-5. Apply the effects. Each `UPDATE` must affect exactly one row; anything else is an internal error. Insert the audit rows, then insert the `transactions` row with the outcome.
+5. Apply the effects. Each `UPDATE` must affect exactly one row; anything else is an internal error. Insert the `transactions` row with the outcome, then insert the audit rows so their foreign key has a parent.
 6. `COMMIT`, and respond only after it succeeds. Any error → roll back (the transaction drops) and map to 503 or 500. Nothing is persisted.
 7. GET balance is a plain read with no explicit transaction (WAL snapshot).
 
@@ -94,10 +94,9 @@ Test setup: one temp-file database per test (`tempfile`), never `sqlite::memory:
 
 - **M0 Bootstrap:** `cargo` project, `rust-toolchain.toml` (stable, with rustfmt and clippy), `.gitignore` (`target/`, `*.db*`), CI (fmt, clippy, test), `dependabot.yml` (cargo and github-actions, weekly, grouped), `.coderabbit.yaml`, README stub.
 - **M1 Domain and engine:** types, engine, unit tests. No IO.
-- **M2 DB and coordinator:** schema, pragmas, the lifecycle above without idempotency, plus the rollback test.
-- **M3 HTTP:** router, error mapping, `cargo run`, the two core HTTP tests. **The core is complete here.**
-- **M4 Idempotency:** key header, canonical request, replay and conflict, duplicate tests.
-- **M5 Concurrency and docs:** overspend and conservation tests, a restart test, and a final README (run, API, trade-offs, limitations, one improvement).
+- **M2 DB, coordinator and idempotency:** schema, pragmas, the full lifecycle above including key lookup after `BEGIN IMMEDIATE`, canonical request, replay and conflict. Include rollback, sequential and concurrent duplicate-key tests, concurrent overspend, and a simple concurrent conservation test using N transfers between two wallets in both directions; assert the sum is unchanged and neither balance is negative.
+- **M3 HTTP:** router, required `Idempotency-Key`, error mapping, `cargo run`, and the core HTTP tests. Use `Result<Json<T>, JsonRejection>` and `Result<Path<T>, PathRejection>` in handlers and map rejections to the 400 error envelope. **The core is complete here.**
+- **M4 Concurrency and docs (post-timebox):** randomized concurrent conservation and audit reconciliation, a restart test, and a final README (run, API, trade-offs, limitations, one improvement).
 
 ## 7. Out of scope
 
