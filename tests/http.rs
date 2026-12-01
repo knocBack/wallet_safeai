@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
@@ -128,6 +128,57 @@ async fn send(router: &Router, request: Request<Body>) -> Reply {
         status: parts.status,
         headers: parts.headers,
         body: serde_json::from_slice(&body).unwrap(),
+    }
+}
+
+async fn get_document(router: &Router, path: &str, content_type: &str) -> Bytes {
+    let request = Request::get(path).body(Body::empty()).unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{path}");
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        content_type,
+        "{path}"
+    );
+    to_bytes(response.into_body(), 64 * 1024).await.unwrap()
+}
+
+#[tokio::test]
+async fn browser_routes_serve_html() {
+    let app = TestApp::new().await;
+    for (path, title) in [
+        ("/", "<title>Wallet Sandbox</title>"),
+        ("/docs", "<title>Wallet API docs</title>"),
+    ] {
+        let page = get_document(&app.router, path, "text/html; charset=utf-8").await;
+        assert!(
+            std::str::from_utf8(&page).unwrap().contains(title),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn openapi_lists_the_wallet_api_paths() {
+    let app = TestApp::new().await;
+    let body = get_document(&app.router, "/openapi.json", "application/json").await;
+    let spec: Value = serde_json::from_slice(&body).unwrap();
+    let paths = spec["paths"].as_object().expect("OpenAPI paths object");
+
+    // Match the four operations exercised by the payment flow test.
+    let operations = [
+        ("/accounts", "post"),
+        ("/accounts/{id}", "get"),
+        ("/accounts/{id}/deposits", "post"),
+        ("/transfers", "post"),
+    ];
+    assert_eq!(paths.len(), operations.len());
+    for (path, method) in operations {
+        let operation = paths.get(path).and_then(|entry| entry.get(method));
+        assert!(
+            operation.is_some_and(Value::is_object),
+            "missing {method} {path}"
+        );
     }
 }
 

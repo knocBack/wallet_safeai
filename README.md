@@ -187,5 +187,13 @@ before checking the idempotency key and commits balances, outcomes, and audit
 rows together. Limits include one SQLite writer, a shared key namespace,
 outcomes that never expire, and no authentication. Keep this demo on loopback.
 
-A double-entry ledger could become the source of truth and derive balances
-from paired entries. See the [PRD](docs/PRD.md) for the current guarantees.
+## Future improvements
+
+- **Shard by account.** Spread writes across shards and preserve atomicity
+  when a transfer crosses shard boundaries.
+- **Make the SQL layer portable.** Support other SQL databases while
+  preserving the transaction and replay guarantees.
+- **Issue idempotency keys on the server.** Let clients obtain a key before
+  submitting a payment and reuse it if the response is lost.
+
+See the [PRD](docs/PRD.md) for the current guarantees.
